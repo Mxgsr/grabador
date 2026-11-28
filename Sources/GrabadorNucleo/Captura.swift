@@ -8,8 +8,10 @@ import ScreenCaptureKit
 /// Si la captura se cae (por ejemplo, al cambiar de micrófono), se reconecta sola sin cerrar
 /// los archivos: el tiempo que estuvo caída queda como silencio en cada pista.
 final class Captura: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    private let pistaSistema: EscritorPista
-    private let pistaMic: EscritorPista
+    let pistaSistema: EscritorPista
+    let pistaMic: EscritorPista
+    /// Se llama si la captura se cayó y no se pudo recuperar: hay que terminar la grabación
+    private let alPerderCaptura: () -> Void
     private let colaVideo = DispatchQueue(label: "grabador.video")
     /// Protege `stream` y `deteniendo`, que se tocan desde la tarea principal y desde el delegado
     private let candado = NSLock()
@@ -20,11 +22,13 @@ final class Captura: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
 
     /// `inicio` es el instante de inicio de la sesión en el reloj del sistema; sirve para calcular el desfase de cada pista.
     /// `alEmpezarPista` se llama una vez por pista, cuando llega su primer audio.
-    init(carpeta: URL, nombre: String, inicio: CMTime, alEmpezarPista: @escaping (Pista) -> Void) {
+    init(carpeta: URL, nombre: String, inicio: CMTime, control: ControlGrabacion,
+         alEmpezarPista: @escaping (Pista) -> Void, alPerderCaptura: @escaping () -> Void) {
         pistaSistema = EscritorPista(rol: "otros", archivo: carpeta.appendingPathComponent("\(nombre)_sistema.m4a"),
-                                     inicio: inicio, canales: 2, alEmpezar: alEmpezarPista)
+                                     inicio: inicio, canales: 2, control: control, alEmpezar: alEmpezarPista)
         pistaMic = EscritorPista(rol: "yo", archivo: carpeta.appendingPathComponent("\(nombre)_mic.m4a"),
-                                 inicio: inicio, canales: 1, alEmpezar: alEmpezarPista)
+                                 inicio: inicio, canales: 1, control: control, alEmpezar: alEmpezarPista)
+        self.alPerderCaptura = alPerderCaptura
     }
 
     func iniciar() async throws {
@@ -80,7 +84,7 @@ final class Captura: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
         return nuevo
     }
 
-    /// Intenta volver a capturar varias veces. Si no lo logra, cierra la sesión como si fuera Ctrl+C.
+    /// Intenta volver a capturar varias veces. Si no lo logra, avisa con `alPerderCaptura`.
     private func reconectar() async {
         for intento in 1...Self.intentosDeReconexion {
             try? await Task.sleep(for: .seconds(1))
@@ -97,14 +101,14 @@ final class Captura: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
                     try? await nuevo.stopCapture()
                     return
                 }
-                print("  🔄 Captura recuperada (intento \(intento)). Sigo grabando.")
+                Bitacora.anotar("  🔄 Captura recuperada (intento \(intento)). Sigo grabando.")
                 return
             } catch {
-                print("  … intento \(intento) de \(Self.intentosDeReconexion) falló: \(error.localizedDescription)")
+                Bitacora.anotar("  … intento \(intento) de \(Self.intentosDeReconexion) falló: \(error.localizedDescription)")
             }
         }
-        print("⚠️  No pude recuperar la captura. Cierro y guardo lo grabado.")
-        raise(SIGINT)  // usa el mismo camino de cierre que Ctrl+C
+        Bitacora.anotar("⚠️  No pude recuperar la captura. Cierro y guardo lo grabado.")
+        alPerderCaptura()
     }
 
     // MARK: SCStreamOutput
@@ -128,7 +132,7 @@ final class Captura: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
             return true
         }
         guard debeReconectar else { return }
-        print("\n⚠️  La captura se detuvo: \(error.localizedDescription). Intento reconectar…")
+        Bitacora.anotar("\n⚠️  La captura se detuvo: \(error.localizedDescription). Intento reconectar…")
         Task { await self.reconectar() }
     }
 }

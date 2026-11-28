@@ -2,15 +2,15 @@ import Foundation
 
 /// Una grabación en disco: su carpeta, su nombre y la hora en que empezó.
 /// Estructura: ~/Grabaciones/2026-10-23_1000_reunion/{reunion_mic.m4a, reunion_sistema.m4a, reunion.json}
-struct Sesion {
-    let carpeta: URL
-    let nombre: String
-    let inicio: Date
+package struct Sesion {
+    package let carpeta: URL
+    package let nombre: String
+    package let inicio: Date
 
-    var archivoMetadatos: URL { carpeta.appendingPathComponent("\(nombre).json") }
+    package var archivoMetadatos: URL { carpeta.appendingPathComponent("\(nombre).json") }
 
     /// Crea la carpeta de la sesión. Falla si ya existe, para no pisar una grabación anterior.
-    static func crear(en raiz: String, nombre: String, inicio: Date) throws -> Sesion {
+    package static func crear(en raiz: String, nombre: String, inicio: Date) throws -> Sesion {
         let limpio = limpiar(nombre)
         let base = URL(fileURLWithPath: NSString(string: raiz).expandingTildeInPath, isDirectory: true)
 
@@ -29,7 +29,8 @@ struct Sesion {
     /// Escribe el JSON de contrato con el transcriptor. La escritura es atómica:
     /// o queda el archivo anterior o el nuevo, nunca uno a medias.
     /// `completa` queda en false mientras se graba; `grabador recuperar` busca las que quedaron así.
-    func guardarMetadatos(duracion: TimeInterval, pistas: [Pista] = [], completa: Bool) throws {
+    package func guardarMetadatos(duracion: TimeInterval, pistas: [Pista] = [], pausas: [Pausa] = [],
+                                  completa: Bool) throws {
         let iso = ISO8601DateFormatter()
         iso.timeZone = .current  // "2026-10-23T10:00:00-03:00", con tu zona horaria
         let metadatos = Metadatos(
@@ -37,14 +38,15 @@ struct Sesion {
             inicio: iso.string(from: inicio),
             duracionS: (duracion * 10).rounded() / 10,
             pistas: pistas,
-            completa: completa
+            completa: completa,
+            pausas: pausas.isEmpty ? nil : pausas
         )
         try metadatos.guardar(en: archivoMetadatos)
     }
 
     /// Avisa si la carpeta parece estar dentro de iCloud u otro servicio de sincronización.
     /// No revisa si tienes activado "Escritorio y Documentos" en iCloud: evita esas dos carpetas.
-    static func avisoSincronizacion(para carpeta: URL) -> String? {
+    package static func avisoSincronizacion(para carpeta: URL) -> String? {
         let ruta = carpeta.path
         let sospechosas = ["/Library/Mobile Documents/", "/Library/CloudStorage/", "/Desktop/", "/Documents/"]
         guard sospechosas.contains(where: { ruta.contains($0) }) else { return nil }
@@ -62,31 +64,32 @@ struct Sesion {
 }
 
 /// Error con un mensaje en español listo para mostrar.
-struct ErrorGrabador: Error, CustomStringConvertible {
-    let description: String
-    init(_ mensaje: String) { description = mensaje }
+package struct ErrorGrabador: Error, CustomStringConvertible, LocalizedError {
+    package let description: String
+    package var errorDescription: String? { description }
+    package init(_ mensaje: String) { description = mensaje }
 }
 
 /// Lleva las pistas que ya empezaron y las anota en el JSON apenas llega su primer audio,
 /// para que el desfase de cada una sobreviva aunque el programa se caiga después.
-final class RegistroSesion: @unchecked Sendable {
+package final class RegistroSesion: @unchecked Sendable {
     private let sesion: Sesion
     private let candado = NSLock()
     private var pistas: [Pista] = []
 
-    init(sesion: Sesion) {
+    package init(sesion: Sesion) {
         self.sesion = sesion
     }
 
     /// Se llama desde la cola de cada pista (de ahí el candado).
-    func anotar(_ pista: Pista) {
+    package func anotar(_ pista: Pista) {
         candado.withLock {
             pistas.append(pista)
             do {
                 try sesion.guardarMetadatos(duracion: Date().timeIntervalSince(sesion.inicio),
                                             pistas: pistas, completa: false)
             } catch {
-                print("⚠️  No pude actualizar \(sesion.archivoMetadatos.lastPathComponent): \(error)")
+                Bitacora.anotar("⚠️  No pude actualizar \(sesion.archivoMetadatos.lastPathComponent): \(error)")
             }
         }
     }

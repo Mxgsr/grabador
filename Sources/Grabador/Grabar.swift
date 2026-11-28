@@ -1,6 +1,6 @@
 import ArgumentParser
-import CoreMedia
 import Foundation
+import GrabadorNucleo
 
 /// `grabador grabar` (o solo `grabador`): graba el micrófono y el audio del sistema en dos .m4a
 /// hasta que aprietes Ctrl+C, y al terminar los junta en `<nombre>_mezcla.m4a`.
@@ -28,57 +28,25 @@ struct Grabar: AsyncParsableCommand {
         // Desde aquí, Ctrl+C, cerrar la ventana de Terminal o un `kill` cierran los archivos limpio
         let cierre = SenalDeCierre()
 
-        // Se toman juntos: la hora del JSON y el mismo instante en el reloj de los buffers de audio
-        let inicio = Date()
-        let inicioReloj = CMClockGetTime(CMClockGetHostTimeClock())
-
         let configuracion = Configuracion.leer()
-        let sesion = try Sesion.crear(en: carpeta ?? configuracion.audios, nombre: nombre, inicio: inicio)
-        if let aviso = Sesion.avisoSincronizacion(para: sesion.carpeta) {
-            print("⚠️  \(aviso)")
-        }
-
-        // El JSON se escribe desde el principio, marcado como incompleto hasta que termine bien
-        try sesion.guardarMetadatos(duracion: 0, completa: false)
-        let registro = RegistroSesion(sesion: sesion)
-
-        let captura = Captura(carpeta: sesion.carpeta, nombre: sesion.nombre, inicio: inicioReloj,
-                              alEmpezarPista: registro.anotar)
-        do {
-            try await captura.iniciar()
-        } catch {
-            throw ErrorGrabador("No pude iniciar la captura: \(error.localizedDescription)")
-        }
-
-        print("● Grabando en \(sesion.carpeta.path)")
+        // Si la captura se cae y no se recupera, se cierra por el mismo camino que Ctrl+C
+        let grabacion = try await Grabacion.iniciar(en: carpeta ?? configuracion.audios, nombre: nombre,
+                                                    alPerderCaptura: { raise(SIGINT) })
+        let sesion = grabacion.sesion
         print("  ¿Avisaste que estás grabando? Aprieta Ctrl+C para terminar.")
 
         let motivo = await cierre.esperar()
 
         print("\n\(motivo). Cerrando archivos…")
-        let pistas = await captura.detener()
-        let duracion = Date().timeIntervalSince(inicio)
-        try sesion.guardarMetadatos(duracion: duracion, pistas: pistas, completa: true)
-
-        if !pistas.contains(where: { $0.rol == "yo" }) {
-            print("⚠️  No llegó audio del micrófono. Revisa Ajustes → Privacidad y seguridad → Micrófono → Terminal.")
-        }
-        if !pistas.contains(where: { $0.rol == "otros" }) {
-            print("⚠️  No llegó audio del sistema. ¿Estaba sonando algo mientras grababas?")
-        }
-        for pista in pistas {
-            print("  • \(pista.archivo) (desfase \(String(format: "%.3f", pista.desfaseS)) s)")
-        }
-        print("■ Listo: \(String(format: "%.1f", duracion)) s. Metadatos en \(sesion.archivoMetadatos.lastPathComponent)")
+        let resultado = try await grabacion.terminar()
 
         // Mezcla y transcripción solo si se terminó con Ctrl+C: con la ventana cerrada o el Mac
         // apagándose no hay quién espere. Las pistas separadas ya quedaron guardadas igual.
-        guard motivo == SenalDeCierre.ctrlC, !pistas.isEmpty else { return }
+        guard motivo == SenalDeCierre.ctrlC, !resultado.pistas.isEmpty else { return }
 
         // Siempre se deja el audio mezclado (micrófono + sistema), se transcriba o no
         do {
-            let metadatos = try Metadatos.leer(de: sesion.archivoMetadatos)
-            let mezcla = try await Transcripcion.prepararMezcla(metadatos, en: sesion.carpeta)
+            let mezcla = try await grabacion.mezclar()
             print("■ Audio mezclado: \(mezcla.lastPathComponent)")
         } catch {
             print("⚠️  No pude mezclar las pistas: \(error)")
@@ -90,8 +58,7 @@ struct Grabar: AsyncParsableCommand {
         print("\nTranscribiendo. La grabación ya está a salvo: si la cortas con Ctrl+C, retómala con")
         print("  grabador transcribir \"\(sesion.carpeta.path)\"")
         do {
-            let destino = configuracion.carpetaTranscripciones.map { URL(fileURLWithPath: $0, isDirectory: true) }
-            try await Transcripcion.ejecutar(en: sesion.carpeta, destino: destino)
+            try await Transcripcion.ejecutar(en: sesion.carpeta, destino: configuracion.destinoNotas)
         } catch {
             print("⚠️  \(error)")
             print("  La grabación está a salvo. Reintenta con: grabador transcribir \"\(sesion.carpeta.path)\"")

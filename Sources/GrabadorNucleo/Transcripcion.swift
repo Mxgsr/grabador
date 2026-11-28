@@ -10,9 +10,11 @@ import Foundation
 ///
 /// Las pistas separadas se conservan; la mezcla (`<nombre>_mezcla.m4a`) y lo que entrega
 /// Transcriptor Pro (`<nombre>_mezcla.blocks.txt`/`.json`) quedan junto a ellas, fuera del vault.
-enum Transcripcion {
+package enum Transcripcion {
     /// `destino` es la carpeta de la nota (por ejemplo, dentro del vault de Obsidian); sin ella, va junto al audio.
-    static func ejecutar(en carpeta: URL, destino: URL? = nil, rehacer: Bool = false) async throws {
+    /// `registro`: si se indica, lo que imprime Transcriptor Pro va a ese archivo (la app no tiene Terminal).
+    package static func ejecutar(en carpeta: URL, destino: URL? = nil, rehacer: Bool = false,
+                                 registro: URL? = nil) async throws {
         let archivos = (try? FileManager.default.contentsOfDirectory(at: carpeta, includingPropertiesForKeys: nil)) ?? []
         guard let json = archivos.first(where: { $0.pathExtension == "json" && !$0.lastPathComponent.contains(".blocks.") }) else {
             throw ErrorGrabador("No encontré el JSON de la grabación en \(carpeta.path).")
@@ -29,11 +31,11 @@ enum Transcripcion {
         let bloques = carpeta.appendingPathComponent("\(metadatos.nombre)_mezcla.blocks.txt")
 
         if rehacer || !FileManager.default.fileExists(atPath: bloques.path) {
-            print("\n▶ Transcribiendo con reconocimiento de hablantes…")
-            try correrTranscriptor(audio: mezcla, salida: carpeta)
+            Bitacora.anotar("\n▶ Transcribiendo con reconocimiento de hablantes…")
+            try correrTranscriptor(audio: mezcla, salida: carpeta, registro: registro)
         } else {
             // Si renombraste hablantes con `transcriptor nombres`, esto toma los nombres nuevos
-            print("✓ \(bloques.lastPathComponent) ya existe; lo reutilizo.")
+            Bitacora.anotar("✓ \(bloques.lastPathComponent) ya existe; lo reutilizo.")
         }
 
         let conversacion = try String(contentsOf: bloques, encoding: .utf8)
@@ -44,7 +46,7 @@ enum Transcripcion {
         try contenidoNota(metadatos: metadatos, carpetaAudio: carpeta, conversacion: conversacion)
             .write(to: archivoNota, atomically: true, encoding: .utf8)
 
-        print("\n■ Transcripción lista: \(archivoNota.path)")
+        Bitacora.anotar("\n■ Transcripción lista: \(archivoNota.path)")
     }
 
     // MARK: Mezcla
@@ -52,10 +54,10 @@ enum Transcripcion {
     /// Deja `<nombre>_mezcla.m4a` en la carpeta de la grabación, si no existe ya (o con `rehacer`).
     /// La usa `grabador` al terminar de grabar, con o sin `-t`, y antes de transcribir.
     @discardableResult
-    static func prepararMezcla(_ metadatos: Metadatos, en carpeta: URL, rehacer: Bool = false) async throws -> URL {
+    package static func prepararMezcla(_ metadatos: Metadatos, en carpeta: URL, rehacer: Bool = false) async throws -> URL {
         let mezcla = carpeta.appendingPathComponent("\(metadatos.nombre)_mezcla.m4a")
         if rehacer || !FileManager.default.fileExists(atPath: mezcla.path) {
-            print("\n▶ Juntando las pistas en \(mezcla.lastPathComponent)…")
+            Bitacora.anotar("\n▶ Juntando las pistas en \(mezcla.lastPathComponent)…")
             try await mezclar(metadatos.pistas, en: carpeta, hacia: mezcla)
         }
         return mezcla
@@ -70,7 +72,7 @@ enum Transcripcion {
             guard let origen = try await asset.loadTracks(withMediaType: .audio).first,
                   let nueva = composicion.addMutableTrack(withMediaType: .audio,
                                                           preferredTrackID: kCMPersistentTrackID_Invalid) else {
-                print("⚠️  \(pista.archivo) no trae audio; queda fuera de la mezcla.")
+                Bitacora.anotar("⚠️  \(pista.archivo) no trae audio; queda fuera de la mezcla.")
                 continue
             }
             let duracion = try await asset.load(.duration)
@@ -113,7 +115,7 @@ enum Transcripcion {
 
     // MARK: Transcriptor Pro
 
-    private static func correrTranscriptor(audio: URL, salida: URL) throws {
+    private static func correrTranscriptor(audio: URL, salida: URL, registro: URL?) throws {
         // Al grabar, Ctrl+C se ignora para cerrar los archivos con calma. Esa configuración la
         // heredaría Transcriptor Pro, así que se restaura: aquí Ctrl+C debe poder cortar.
         for senal in [SIGINT, SIGHUP, SIGTERM] {
@@ -131,6 +133,12 @@ enum Transcripcion {
         proceso.executableURL = comando
         // -d: reconoce quién habla (necesita el token de Hugging Face de Transcriptor Pro)
         proceso.arguments = ["transcribir", audio.path, "-d", "--sin-preguntas", "-o", salida.path]
+        if let registro {
+            FileManager.default.createFile(atPath: registro.path, contents: nil)
+            let archivo = try FileHandle(forWritingTo: registro)
+            proceso.standardOutput = archivo
+            proceso.standardError = archivo
+        }
         try proceso.run()
         proceso.waitUntilExit()
 
@@ -141,7 +149,7 @@ enum Transcripcion {
 
     /// Dónde está `transcriptor`: lo que diga `grabador config`, si no el PATH, y si no los lugares
     /// donde suele quedar (instalado con uv, o el entorno virtual del repo en ~/Proyectos/Transcriptor).
-    static func buscarTranscriptor() -> URL? {
+    package static func buscarTranscriptor() -> URL? {
         var candidatos: [String] = []
         if let configurado = Configuracion.leer().transcriptor {
             candidatos.append(configurado)
