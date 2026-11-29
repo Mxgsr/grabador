@@ -41,6 +41,10 @@ final class Modelo: ObservableObject {
     /// Qué se está grabando ahora (o lo último que se grabó)
     @Published private(set) var modoEnCurso: Grabacion.Modo = .reunion
 
+    /// Muestra la pregunta "¿Descartar esta grabación?". Va aquí y no como @State en la vista porque,
+    /// con solo las Command Line Tools (sin Xcode), el compilador no trae la macro de @State.
+    @Published var confirmarDescarte = false
+
     /// Lo elegido en la ventana antes de grabar
     @Published var modo: Grabacion.Modo {
         didSet { UserDefaults.standard.set(modo.rawValue, forKey: "modo") }

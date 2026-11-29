@@ -98,7 +98,6 @@ struct Preparacion: View {
 
 struct ControlesDeGrabacion: View {
     @EnvironmentObject private var modelo: Modelo
-    @State private var confirmarDescarte = false
 
     private var esNota: Bool { modelo.modoEnCurso == .nota }
 
@@ -147,7 +146,7 @@ struct ControlesDeGrabacion: View {
                 .buttonStyle(.borderedProminent)
 
                 Button(role: .destructive) {
-                    confirmarDescarte = true
+                    modelo.confirmarDescarte = true
                 } label: {
                     Label("Descartar", systemImage: "trash")
                         .frame(maxWidth: .infinity)
@@ -167,7 +166,7 @@ struct ControlesDeGrabacion: View {
             Mensajes()
             Spacer(minLength: 0)
         }
-        .confirmationDialog("¿Descartar esta grabación?", isPresented: $confirmarDescarte) {
+        .confirmationDialog("¿Descartar esta grabación?", isPresented: $modelo.confirmarDescarte) {
             Button("Descartar", role: .destructive) {
                 Task { await modelo.descartar() }
             }

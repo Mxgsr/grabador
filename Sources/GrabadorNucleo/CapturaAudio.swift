@@ -327,8 +327,10 @@ private final class TapSistema: @unchecked Sendable {
                                                    mElement: kAudioObjectPropertyElementMain)
         var valor = vacio
         var tamano = UInt32(MemoryLayout<Valor>.size)
-        try comprobar(AudioObjectGetPropertyData(objeto, &direccion, 0, nil, &tamano, &valor),
-                      "leer un dato del dispositivo de audio")
+        let estado = withUnsafeMutablePointer(to: &valor) {
+            AudioObjectGetPropertyData(objeto, &direccion, 0, nil, &tamano, $0)
+        }
+        try comprobar(estado, "leer un dato del dispositivo de audio")
         return valor
     }
 
