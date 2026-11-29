@@ -7,6 +7,8 @@ package struct Configuracion: Codable {
     /// Dónde va la nota .md con la transcripción, por ejemplo una carpeta de tu vault de Obsidian.
     /// Sin valor, la nota queda junto a los audios.
     package var carpetaTranscripciones: String?
+    /// Dónde van las notas de voz (.md). Sin valor, la carpeta de transcripciones.
+    package var carpetaNotas: String?
     /// Ruta al comando `transcriptor`. Sin valor, se busca en los lugares habituales.
     package var transcriptor: String?
     /// Idioma de la transcripción en vivo, por ejemplo "es-CL" o "es-ES". Sin valor, el del sistema.
@@ -41,5 +43,15 @@ package struct Configuracion: Codable {
     /// La carpeta de transcripciones como URL, si se configuró.
     package var destinoNotas: URL? {
         carpetaTranscripciones.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    /// La carpeta de las notas de voz: la suya si se configuró y, si no, la de transcripciones.
+    package var destinoNotasDeVoz: URL? {
+        (carpetaNotas ?? carpetaTranscripciones).map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    /// La carpeta de audios como URL.
+    package var carpetaDeAudios: URL {
+        URL(fileURLWithPath: NSString(string: audios).expandingTildeInPath, isDirectory: true)
     }
 }

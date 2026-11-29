@@ -14,6 +14,9 @@ struct Config: ParsableCommand {
     @Option(help: "Carpeta para las notas de transcripción, por ejemplo dentro de tu vault de Obsidian.")
     var transcripciones: String?
 
+    @Option(help: "Carpeta para las notas de voz de la app. Sin ella, van a la de transcripciones.")
+    var notas: String?
+
     @Option(help: "Ruta al comando `transcriptor` de Transcriptor Pro, si no lo encuentra solo.")
     var transcriptor: String?
 
@@ -28,19 +31,23 @@ struct Config: ParsableCommand {
         if let transcripciones {
             configuracion.carpetaTranscripciones = Self.rutaCompleta(transcripciones)
         }
+        if let notas {
+            configuracion.carpetaNotas = Self.rutaCompleta(notas)
+        }
         if let transcriptor {
             configuracion.transcriptor = Self.rutaCompleta(transcriptor)
         }
         if let idioma {
             configuracion.idiomaEnVivo = idioma
         }
-        if audios != nil || transcripciones != nil || transcriptor != nil || idioma != nil {
+        if audios != nil || transcripciones != nil || notas != nil || transcriptor != nil || idioma != nil {
             try configuracion.guardar()
             print("✓ Guardado en \(Configuracion.archivo.path)")
         }
 
         print("Audios:          \(configuracion.audios)")
         print("Transcripciones: \(configuracion.carpetaTranscripciones ?? "junto a cada audio")")
+        print("Notas de voz:    \(configuracion.destinoNotasDeVoz?.path ?? "junto a cada audio")")
         print("Transcriptor:    \(Transcripcion.buscarTranscriptor()?.path ?? "no encontrado")")
         print("Idioma en vivo:  \(configuracion.idiomaEnVivo ?? "español con la región del sistema")")
         let audiosURL = URL(fileURLWithPath: NSString(string: configuracion.audios).expandingTildeInPath)
@@ -108,6 +115,6 @@ struct Transcribir: AsyncParsableCommand {
 
     func run() async throws {
         let url = URL(fileURLWithPath: NSString(string: carpeta).expandingTildeInPath, isDirectory: true)
-        try await Transcripcion.ejecutar(en: url, destino: Configuracion.leer().destinoNotas, rehacer: rehacer)
+        try await Transcripcion.ejecutar(en: url, rehacer: rehacer)
     }
 }

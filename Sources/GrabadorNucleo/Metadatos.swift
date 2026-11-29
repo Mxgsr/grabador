@@ -15,6 +15,7 @@ import Foundation
 ///      "duracion_s": 1834.0, "deriva_s": 0.0, "huecos": []}
 ///   ],
 ///   "pausas": [{"inicio_s": 754.2, "duracion_s": 120.5}],
+///   "tipo": "reunion",
 ///   "version": 1
 /// }
 package struct Metadatos: Codable {
@@ -27,6 +28,10 @@ package struct Metadatos: Codable {
     package var completa: Bool?
     /// Pausas que se cortaron del audio (solo desde la app); nil o vacío si no hubo
     package var pausas: [Pausa]?
+    /// "reunion" (micrófono + sistema) o "nota" (nota de voz, solo micrófono); nil = reunión
+    package var tipo: String?
+
+    package var esNota: Bool { tipo == "nota" }
 }
 
 package struct Pista: Codable {

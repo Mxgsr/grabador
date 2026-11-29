@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compila la app de barra de menú y arma Grabador.app (no hace falta Xcode).
+# Compila la app y arma Grabador.app (no hace falta Xcode).
 #
 #   scripts/crear-app.sh                 # deja la app en ~/Applications/Grabador.app
 #   DESTINO=/Applications scripts/crear-app.sh
@@ -19,9 +19,11 @@ swift build -c release --product GrabadorApp
 BINARIO="$(swift build -c release --show-bin-path)/GrabadorApp"
 
 echo "▶ Armando $APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARIO" "$APP/Contents/MacOS/Grabador"
 cp App/Info.plist "$APP/Contents/Info.plist"
+cp App/Grabador.icns "$APP/Contents/Resources/Grabador.icns"
+touch "$APP"  # para que Finder y el Dock tomen el ícono nuevo
 
 echo "▶ Firmando (identidad: $IDENTIDAD)"
 codesign --force --sign "$IDENTIDAD" "$APP"

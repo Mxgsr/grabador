@@ -1,10 +1,10 @@
 # Grabador de voz
 
-Graba el micrófono y el audio del sistema de tu Mac en pistas separadas, en una carpeta local, y al terminar deja además un audio con las dos juntas. Opcionalmente lo transcribe con [Transcriptor Pro](https://github.com/Mxgsr/Transcriptor-pro) y deja la conversación como nota `.md`.
+Graba el micrófono y el audio del sistema de tu Mac en pistas separadas, en una carpeta local, y al terminar deja además un audio con las dos juntas. También graba notas de voz y las deja como texto. Opcionalmente lo transcribe con [Transcriptor Pro](https://github.com/Mxgsr/Transcriptor-pro) y deja la conversación como nota `.md`.
 
 Todo ocurre en tu Mac: no usa internet ni telemetría. La única conexión es al compilar, para descargar `swift-argument-parser`.
 
-**Estado:** CLI funcional (fases 1 a 3) y app de barra de menú (fase 4). Graba, aguanta cortes y cambios de audífonos, se puede pausar y silenciar el micrófono, transcribe en vivo, mezcla las pistas y transcribe con Transcriptor Pro.
+**Estado:** CLI funcional (fases 1 a 3) y app con ventana (fase 4). Graba reuniones y notas de voz, aguanta cortes y cambios de audífonos, se puede pausar, silenciar el micrófono y descartar, transcribe en vivo, mezcla las pistas y transcribe con Transcriptor Pro.
 
 ## Requisitos
 
@@ -153,9 +153,9 @@ grabador transcribir <carpeta>
 grabador config --transcriptor /ruta/a/transcriptor
 ```
 
-## App de barra de menú
+## La app
 
-Un ícono arriba a la derecha con **Grabar**, **Pausar/Reanudar**, **Silenciar mic** y **Terminar**, más la transcripción en vivo. Usa el mismo núcleo, las mismas carpetas y el mismo formato que el CLI.
+Una ventana normal (con ícono en el Dock) para grabar **reuniones** y **notas de voz**, más un ícono en la barra de menú con los controles rápidos. Usa el mismo núcleo, las mismas carpetas y el mismo formato que el CLI.
 
 ### Instalarla
 
@@ -166,40 +166,49 @@ scripts/crear-app.sh
 open ~/Applications/Grabador.app
 ```
 
-El script compila, arma `Grabador.app` en `~/Applications` y la firma. No necesita Xcode ni `sudo`. Cuando actualices el código, vuelve a correrlo.
+El script compila, arma `Grabador.app` en `~/Applications` y la firma. No necesita Xcode ni `sudo`. Cuando actualices el código, cierra la app y vuelve a correrlo.
 
 ### Permisos (la primera vez)
 
-La app tiene permisos propios, distintos de los de Terminal:
+La app **no pide compartir la pantalla**. Pide solo audio:
 
-1. Al apretar **Grabar** por primera vez, macOS pide **Grabación de pantalla y audio del sistema**. Actívalo para Grabador en Ajustes del Sistema → Privacidad y seguridad, sal de la app (Salir en el panel) y ábrela de nuevo.
-2. Después pide el **Micrófono**: acéptalo.
+1. **Micrófono**, al grabar por primera vez.
+2. **Grabación de audio del sistema**, solo al grabar una reunión. Es el permiso "solo audio" de macOS: lo que suena en el Mac, sin la pantalla. Si lo rechazas, la pista del sistema queda en silencio; se cambia en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y audio del sistema → **Solo grabación de audio del sistema**.
+
+Una nota de voz usa solo el micrófono.
 
 > **Ojo al recompilar.** Sin certificado, el script firma "ad hoc" y macOS ve cada compilación como una app nueva, así que vuelve a pedir los permisos. Para evitarlo, crea una vez un certificado propio: Acceso a Llaveros → Asistente para certificados → Crear un certificado… → nombre `Grabador Dev`, tipo **Firma de código**. Después compila con `IDENTIDAD="Grabador Dev" scripts/crear-app.sh`.
 
-### Usarla
+### Reunión
 
-- **Grabar:** escribe el nombre (por defecto `reunion`) y aprieta Grabar. Durante los primeros segundos aparece "¿Avisaste que estás grabando?".
+Graba tu micrófono y el audio del sistema en pistas separadas.
+
 - **Pausar:** lo que suena en pausa no se graba, y al reanudar el audio sigue pegado a lo anterior. Las dos pistas se cortan por igual, así que siguen alineadas. Cada pausa queda anotada en el JSON (`pausas`).
-- **Silenciar mic:** tu micrófono queda en silencio **solo en la grabación**. En Meet o Zoom te siguen escuchando, así que para eso usa el botón de la reunión.
-- **Terminar:** cierra los archivos, guarda la transcripción en vivo y deja `<nombre>_mezcla.m4a`. Si activaste "Transcribir con Transcriptor Pro al terminar", la transcribe en segundo plano (lo que imprime queda en `transcriptor.log`) y la nota va a la carpeta de `grabador config --transcripciones`.
+- **Silenciar mi micrófono:** tu micrófono queda en silencio **solo en la grabación**. En Meet o Zoom te siguen escuchando; para eso usa el botón de la reunión.
+- **Terminar y guardar:** cierra los archivos, guarda la transcripción en vivo (`<nombre>_en_vivo.txt`) y deja `<nombre>_mezcla.m4a`. La ventana muestra el texto, con botones para copiarlo y para abrir la carpeta.
+- **Descartar:** detiene la grabación y manda sus archivos a la Papelera (pide confirmación).
+
+### Nota de voz
+
+Graba solo tu micrófono y deja lo que dijiste como texto corrido.
+
+- Al terminar, la nota queda como `.md` (con fecha, duración y la ruta del audio) en la carpeta de notas, y su texto aparece en la ventana listo para **copiar**.
+- La carpeta de notas es la de `grabador config --notas`; sin ella, la de `--transcripciones`; sin ninguna, junto al audio.
+- El audio queda en la carpeta de audios, en `<nombre>_mic.m4a`.
+
+### Transcripción
+
+- **Transcribir mientras grabo** usa **SpeechAnalyzer** de Apple (macOS 26). En una reunión, tu micrófono aparece como **Yo** y el audio del sistema como **Otros**. La frase en curso se ve en gris y se corrige sola al cerrarse.
+- **Mejorar con Transcriptor Pro al terminar** vuelve a transcribir con Whisper en segundo plano: tarda más, pero es más preciso. En una reunión reconoce hablantes; en una nota de voz reemplaza el texto de la nota. Lo que imprime queda en `transcriptor.log`.
+- **Privacidad:** todo se procesa en el Mac y el audio nunca sale de él. La primera vez, macOS descarga desde Apple el modelo de español (una sola vez, lo administra el sistema). Después funciona sin internet.
+- **Idioma:** por defecto español con la región de tu Mac (por ejemplo `es-CL`). Para fijarlo: `grabador config --idioma es-ES`.
+
+### Otros detalles
+
+- Cerrar la ventana no cierra la app: sigue en la barra de menú, desde donde también se puede grabar, pausar y terminar.
 - **Salir mientras grabas** (Cmd+Q, apagar el Mac): primero cierra los archivos. La mezcla queda pendiente y se hace con `grabador transcribir <carpeta>`.
-
-### Transcripción en vivo
-
-Usa **SpeechAnalyzer** de Apple (macOS 26). Cada pista tiene su reconocedor, así que en pantalla tu micrófono aparece como **Yo** y el audio del sistema como **Otros**. "Ver todo" la abre en una ventana grande. Al terminar queda en `<nombre>_en_vivo.txt`:
-
-```
-[00:12:03] Otros: Ok, entonces lo vemos el jueves.
-
-[00:12:10] Yo: Perfecto, te mando la minuta.
-```
-
-- **Privacidad:** el audio se procesa en el Mac y nunca sale de él. La primera vez, macOS descarga desde Apple el modelo de español (una sola vez, lo administra el sistema). Después funciona sin internet.
-- **Idioma:** por defecto español con la región de tu Mac (por ejemplo `es-CL`). Si Apple no tiene esa variante, usa otra de español. Para fijarlo: `grabador config --idioma es-ES`.
-- Es una vista rápida durante la reunión. La transcripción con hablantes sigue siendo la de Transcriptor Pro.
-
-Los mensajes de la app (reconexiones, huecos, errores) quedan en `~/Library/Logs/Grabador/grabador.log`.
+- Los mensajes de la app (reconexiones, huecos, errores) quedan en `~/Library/Logs/Grabador/grabador.log`.
+- La app capta el audio con Core Audio, y el CLI con ScreenCaptureKit (por eso el CLI sí usa el permiso de grabación de pantalla de Terminal). Si en algún Mac la captura de la app fallara, se puede volver al método del CLI con `defaults write local.mxgsr.grabador capturaPorPantalla -bool true`.
 
 ## Si algo se corta
 
@@ -219,7 +228,7 @@ Los mensajes de la app (reconexiones, huecos, errores) quedan en `~/Library/Logs
 ├── reunion_sistema.m4a      (audio del sistema: los demás)
 ├── reunion_mezcla.m4a       (las dos juntas, alineadas)
 ├── reunion_en_vivo.txt      (solo desde la app: la transcripción en vivo)
-└── reunion.json             (fecha, duración, pistas, su desfase y las pausas)
+└── reunion.json             (fecha, duración, tipo, pistas, su desfase y las pausas)
 ```
 
 El JSON es el contrato con el transcriptor. Ver `Sources/GrabadorNucleo/Metadatos.swift`.
@@ -230,7 +239,7 @@ El JSON es el contrato con el transcriptor. Ver `Sources/GrabadorNucleo/Metadato
 |---|---|
 | `grabador` o `grabador grabar` | Graba hasta Ctrl+C |
 | `grabador permiso` | Revisa o pide el permiso de grabación |
-| `grabador config` | Muestra o cambia las carpetas y el idioma en vivo |
+| `grabador config` | Muestra o cambia las carpetas (audios, transcripciones, notas de voz) y el idioma en vivo |
 | `grabador recuperar` | Completa grabaciones que quedaron a medias |
 | `grabador transcribir <carpeta>` | Transcribe una grabación ya hecha |
 
@@ -243,16 +252,16 @@ Sin instalar, desde la carpeta del repo:
 ```
 swift run grabador --help
 swift run -c release grabador -n prueba
-swift run GrabadorApp          # la app sin empaquetar (usa los permisos de Terminal; sin transcripción en vivo fiable)
+swift run GrabadorApp          # la app sin empaquetar: sirve para ver la interfaz, pero los permisos de audio necesitan el .app
 ```
 
 Estructura:
 
 ```
-Sources/GrabadorNucleo/   captura, escritura de pistas, pausas, JSON, mezcla, transcripción en vivo
+Sources/GrabadorNucleo/   captura (Core Audio y ScreenCaptureKit), escritura de pistas, pausas, JSON, mezcla, transcripción en vivo
 Sources/Grabador/         el CLI (comandos de swift-argument-parser)
-Sources/GrabadorApp/      la app de barra de menú (SwiftUI)
-App/Info.plist            datos del paquete .app y textos de los permisos
+Sources/GrabadorApp/      la app (SwiftUI): ventana y barra de menú
+App/                      Info.plist (datos del .app y textos de los permisos) e ícono
 scripts/crear-app.sh      arma y firma Grabador.app
 ```
 

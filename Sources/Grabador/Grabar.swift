@@ -30,8 +30,9 @@ struct Grabar: AsyncParsableCommand {
 
         let configuracion = Configuracion.leer()
         // Si la captura se cae y no se recupera, se cierra por el mismo camino que Ctrl+C
+        // El CLI capta con ScreenCaptureKit: el permiso es el de Terminal y ya está probado así
         let grabacion = try await Grabacion.iniciar(en: carpeta ?? configuracion.audios, nombre: nombre,
-                                                    alPerderCaptura: { raise(SIGINT) })
+                                                    fuente: .pantalla, alPerderCaptura: { raise(SIGINT) })
         let sesion = grabacion.sesion
         print("  ¿Avisaste que estás grabando? Aprieta Ctrl+C para terminar.")
 
@@ -58,7 +59,7 @@ struct Grabar: AsyncParsableCommand {
         print("\nTranscribiendo. La grabación ya está a salvo: si la cortas con Ctrl+C, retómala con")
         print("  grabador transcribir \"\(sesion.carpeta.path)\"")
         do {
-            try await Transcripcion.ejecutar(en: sesion.carpeta, destino: configuracion.destinoNotas)
+            try await Transcripcion.ejecutar(en: sesion.carpeta, configuracion: configuracion)
         } catch {
             print("⚠️  \(error)")
             print("  La grabación está a salvo. Reintenta con: grabador transcribir \"\(sesion.carpeta.path)\"")

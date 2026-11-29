@@ -10,13 +10,15 @@ package struct FragmentoEnVivo: Identifiable, Sendable, Equatable {
     package let id: UUID
     package let rol: String        // "yo" (micrófono) u "otros" (audio del sistema)
     package let inicioS: Double    // segundo de la grabación en que empieza (sin contar pausas)
+    package let finS: Double       // segundo en que termina
     package let texto: String
     package let esFinal: Bool
 
     package var etiqueta: String { rol == "yo" ? "Yo" : "Otros" }
 }
 
-/// Transcripción en vivo de las dos pistas con SpeechAnalyzer de Apple (macOS 26 o superior).
+/// Transcripción en vivo con SpeechAnalyzer de Apple (macOS 26 o superior): de las dos pistas en
+/// una reunión, o solo del micrófono en una nota de voz.
 ///
 /// Todo ocurre en el Mac: el audio nunca sale de él. La primera vez, macOS descarga el modelo
 /// del idioma desde Apple (una sola vez, lo administra el sistema); después funciona sin internet.
@@ -68,7 +70,7 @@ package final class TranscripcionEnVivo: @unchecked Sendable {
 
         // Un reconocedor por pista. Si macOS no deja correr dos a la vez, se sigue con el que partió.
         var errores: [String] = []
-        for rol in ["otros", "yo"] {
+        for rol in grabacion.modo == .nota ? ["yo"] : ["otros", "yo"] {
             do {
                 let motor = try await MotorEnVivo(rol: rol, locale: locale, alAvisar: alAvisar)
                 try await motor.arrancar(alResultado: anotar)
@@ -93,24 +95,47 @@ package final class TranscripcionEnVivo: @unchecked Sendable {
         return enVivo
     }
 
-    /// Espera las últimas frases y guarda el texto en `archivo` como líneas `[HH:MM:SS] Yo: …`.
+    /// Espera las últimas frases y devuelve todas las frases cerradas, ordenadas por tiempo.
+    /// Si se indica `archivo`, además las guarda como líneas `[HH:MM:SS] Yo: …`.
     /// Llamar después de `Grabacion.terminar()`, cuando ya no llega audio.
-    package func terminar(guardandoEn archivo: URL) async {
+    @discardableResult
+    package func terminar(guardandoEn archivo: URL? = nil) async -> [FragmentoEnVivo] {
         if #available(macOS 26, *) {
             for motor in motores.compactMap({ $0 as? MotorEnVivo }) {
                 await motor.terminar()
             }
         }
-        let lineas = candado.withLock { finales }
+        let frases = candado.withLock { finales }
+            .filter { !$0.texto.isEmpty }
             .sorted { $0.inicioS < $1.inicioS }
-            .map { "[\(Self.reloj($0.inicioS))] \($0.etiqueta): \($0.texto)" }
-        guard !lineas.isEmpty else { return }
+        guard let archivo, !frases.isEmpty else { return frases }
         do {
-            try (lineas.joined(separator: "\n\n") + "\n").write(to: archivo, atomically: true, encoding: .utf8)
+            try (Self.conversacion(frases) + "\n").write(to: archivo, atomically: true, encoding: .utf8)
             Bitacora.anotar("■ Transcripción en vivo guardada: \(archivo.lastPathComponent)")
         } catch {
             Bitacora.anotar("⚠️  No pude guardar la transcripción en vivo: \(error)")
         }
+        return frases
+    }
+
+    /// Las frases como conversación: `[HH:MM:SS] Yo: …`, una por párrafo.
+    package static func conversacion(_ frases: [FragmentoEnVivo]) -> String {
+        frases.map { "[\(reloj($0.inicioS))] \($0.etiqueta): \($0.texto)" }.joined(separator: "\n\n")
+    }
+
+    /// Las frases como texto corrido, para una nota de voz: sin etiquetas ni tiempos, y con un
+    /// párrafo nuevo cada vez que hubo un silencio de más de dos segundos.
+    package static func textoCorrido(_ frases: [FragmentoEnVivo]) -> String {
+        var texto = ""
+        var finAnterior: Double?
+        for frase in frases where !frase.texto.isEmpty {
+            if let finAnterior {
+                texto += frase.inicioS - finAnterior > 2 ? "\n\n" : " "
+            }
+            texto += frase.texto
+            finAnterior = frase.finS
+        }
+        return texto
     }
 
     private func guardarFinal(_ fragmento: FragmentoEnVivo) {
@@ -151,7 +176,8 @@ private final class MotorEnVivo: @unchecked Sendable {
         // Todo se arma en variables locales: en el init de una clase no se puede leer `self` antes de llenarlo
         let transcriber = SpeechTranscriber(locale: locale,
                                             transcriptionOptions: [],
-                                            reportingOptions: [.volatileResults],
+                                            // provisorios mientras se habla, priorizando la rapidez
+                                            reportingOptions: [.volatileResults, .fastResults],
                                             attributeOptions: [.audioTimeRange])
 
         // La primera vez macOS descarga el modelo del idioma; después ya está instalado y esto no hace nada
@@ -184,6 +210,7 @@ private final class MotorEnVivo: @unchecked Sendable {
                         id: resultado.isFinal ? UUID() : idProvisorio,
                         rol: rol,
                         inicioS: desde + resultado.range.start.seconds,
+                        finS: desde + resultado.range.end.seconds,
                         texto: texto,
                         esFinal: resultado.isFinal)
                     // Un final vacío igual se entrega: así la interfaz borra el provisorio

@@ -3,43 +3,40 @@ import Foundation
 import GrabadorNucleo
 import SwiftUI
 
-/// App de barra de menú de Grabador: un ícono arriba a la derecha con grabar, pausar,
-/// silenciar el micrófono y terminar, y una ventana opcional con la transcripción en vivo.
-/// No tiene ícono en el Dock (LSUIElement en el Info.plist y política `.accessory`).
+/// Grabador: una ventana normal para grabar reuniones y notas de voz, y un ícono en la barra de
+/// menú con los controles rápidos (se puede cerrar la ventana y seguir grabando desde ahí).
 @main
 struct GrabadorApp: App {
     @NSApplicationDelegateAdaptor(Delegado.self) private var delegado
     @ObservedObject private var modelo = Modelo.compartido
 
     var body: some Scene {
+        Window("Grabador", id: VentanaPrincipal.id) {
+            VentanaPrincipal()
+                .environmentObject(modelo)
+        }
+        .defaultSize(width: 820, height: 560)
+
         MenuBarExtra {
-            Panel()
+            PanelDeBarra()
                 .environmentObject(modelo)
         } label: {
             Etiqueta()
                 .environmentObject(modelo)
         }
         .menuBarExtraStyle(.window)
-
-        Window("Transcripción en vivo", id: VentanaTranscripcion.id) {
-            VentanaTranscripcion()
-                .environmentObject(modelo)
-        }
-        .defaultSize(width: 520, height: 600)
-        .defaultLaunchBehavior(.suppressed)  // que no se abra sola al iniciar la app (macOS 15+)
     }
 }
 
-/// Lo que se ve en la barra de menú: un micrófono si no se graba, y un punto con el tiempo si se graba.
+/// Lo que se ve en la barra de menú: un micrófono si no se graba, y el tiempo si se graba.
 struct Etiqueta: View {
     @EnvironmentObject private var modelo: Modelo
 
     var body: some View {
         if modelo.grabando || modelo.estado == .cerrando {
-            // Un solo Text con los íconos adentro: la barra de menú no siempre dibuja un HStack completo
+            // Un solo Text con el ícono adentro: la barra de menú no siempre dibuja un HStack completo
             let estado = Image(systemName: modelo.pausado ? "pause.circle.fill" : "record.circle.fill")
-            let mic = Image(systemName: modelo.micSilenciado ? "mic.slash.fill" : "mic.fill")
-            Text("\(estado) \(Formato.reloj(modelo.segundos)) \(mic)")
+            Text("\(estado) \(Formato.reloj(modelo.segundos))")
                 .monospacedDigit()
         } else {
             Image(systemName: modelo.trabajoDeFondo == nil ? "mic.circle" : "waveform.circle")
@@ -49,9 +46,13 @@ struct Etiqueta: View {
 
 final class Delegado: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Sin ícono en el Dock aunque se abra sin empaquetar (con `swift run GrabadorApp`)
-        NSApp.setActivationPolicy(.accessory)
         Registro.configurar()
+        Modelo.compartido.cargarRecientes()
+    }
+
+    /// Cerrar la ventana no cierra la app: sigue en la barra de menú (y en el Dock).
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     /// Si se sale de la app grabando (Cmd+Q, cerrar sesión, apagar), primero se cierran los archivos.
@@ -67,7 +68,7 @@ final class Delegado: NSObject, NSApplicationDelegate {
 }
 
 /// Los mensajes del núcleo van a ~/Library/Logs/Grabador/grabador.log (se ve con la app Consola).
-/// Los avisos (⚠️) también aparecen en el panel.
+/// Los avisos (⚠️) también aparecen en la ventana.
 enum Registro {
     static let archivo = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/Grabador/grabador.log")
@@ -100,5 +101,15 @@ enum Registro {
 enum Formato {
     static func reloj(_ segundos: TimeInterval) -> String {
         TranscripcionEnVivo.reloj(segundos)
+    }
+
+    /// "3 min" o "45 s"
+    static func duracion(_ segundos: TimeInterval) -> String {
+        segundos < 60 ? "\(Int(segundos.rounded())) s" : "\(Int((segundos / 60).rounded())) min"
+    }
+
+    static func fecha(_ fecha: Date?) -> String {
+        guard let fecha else { return "" }
+        return fecha.formatted(.dateTime.day().month(.abbreviated).hour().minute())
     }
 }

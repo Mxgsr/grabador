@@ -6,24 +6,29 @@ package struct Sesion {
     package let carpeta: URL
     package let nombre: String
     package let inicio: Date
+    /// "reunion" o "nota"; va al JSON
+    package var tipo: String? = nil
 
     package var archivoMetadatos: URL { carpeta.appendingPathComponent("\(nombre).json") }
 
-    /// Crea la carpeta de la sesión. Falla si ya existe, para no pisar una grabación anterior.
-    package static func crear(en raiz: String, nombre: String, inicio: Date) throws -> Sesion {
+    /// Crea la carpeta de la sesión. Si ya existe una con el mismo nombre y minuto, agrega _2, _3…
+    /// para no pisar una grabación anterior.
+    package static func crear(en raiz: String, nombre: String, inicio: Date, tipo: String? = nil) throws -> Sesion {
         let limpio = limpiar(nombre)
         let base = URL(fileURLWithPath: NSString(string: raiz).expandingTildeInPath, isDirectory: true)
 
         let formato = DateFormatter()
         formato.locale = Locale(identifier: "en_US_POSIX")
         formato.dateFormat = "yyyy-MM-dd_HHmm"
-        let carpeta = base.appendingPathComponent("\(formato.string(from: inicio))_\(limpio)", isDirectory: true)
-
-        if FileManager.default.fileExists(atPath: carpeta.path) {
-            throw ErrorGrabador("Ya existe \(carpeta.path). Usa otro --nombre o espera un minuto.")
+        let prefijo = "\(formato.string(from: inicio))_\(limpio)"
+        var carpeta = base.appendingPathComponent(prefijo, isDirectory: true)
+        var numero = 2
+        while FileManager.default.fileExists(atPath: carpeta.path) {
+            carpeta = base.appendingPathComponent("\(prefijo)_\(numero)", isDirectory: true)
+            numero += 1
         }
         try FileManager.default.createDirectory(at: carpeta, withIntermediateDirectories: true)
-        return Sesion(carpeta: carpeta, nombre: limpio, inicio: inicio)
+        return Sesion(carpeta: carpeta, nombre: limpio, inicio: inicio, tipo: tipo)
     }
 
     /// Escribe el JSON de contrato con el transcriptor. La escritura es atómica:
@@ -39,7 +44,8 @@ package struct Sesion {
             duracionS: (duracion * 10).rounded() / 10,
             pistas: pistas,
             completa: completa,
-            pausas: pausas.isEmpty ? nil : pausas
+            pausas: pausas.isEmpty ? nil : pausas,
+            tipo: tipo
         )
         try metadatos.guardar(en: archivoMetadatos)
     }

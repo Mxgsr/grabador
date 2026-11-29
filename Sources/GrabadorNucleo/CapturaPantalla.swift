@@ -2,14 +2,27 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 
+/// De dónde sale el audio de una grabación. Hay dos: `CapturaAudio` (Core Audio, la que usa la app)
+/// y `CapturaPantalla` (ScreenCaptureKit, la que usa el CLI). Las dos entregan el audio a los
+/// mismos `EscritorPista`, así que los archivos y el JSON salen iguales.
+protocol FuenteDeAudio: AnyObject, Sendable {
+    func iniciar() async throws
+    /// Deja de entregar audio. No cierra los archivos: eso lo hace `Grabacion`.
+    func detener() async
+}
+
 /// Captura el audio del sistema y el del micrófono con ScreenCaptureKit, y entrega cada uno
 /// a su propio `EscritorPista`. Requiere macOS 15 o superior (`captureMicrophone`).
 ///
+/// macOS la trata como si compartieras la pantalla: pide el permiso de "Grabación de pantalla y
+/// audio del sistema" y muestra el indicador de pantalla compartida. Por eso la app usa
+/// `CapturaAudio`; esta queda para el CLI, donde el permiso es de Terminal y ya está probada.
+///
 /// Si la captura se cae (por ejemplo, al cambiar de micrófono), se reconecta sola sin cerrar
 /// los archivos: el tiempo que estuvo caída queda como silencio en cada pista.
-final class Captura: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    let pistaSistema: EscritorPista
-    let pistaMic: EscritorPista
+final class CapturaPantalla: NSObject, FuenteDeAudio, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let pistaSistema: EscritorPista
+    private let pistaMic: EscritorPista
     /// Se llama si la captura se cayó y no se pudo recuperar: hay que terminar la grabación
     private let alPerderCaptura: () -> Void
     private let colaVideo = DispatchQueue(label: "grabador.video")
@@ -20,14 +33,9 @@ final class Captura: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
 
     private static let intentosDeReconexion = 5
 
-    /// `inicio` es el instante de inicio de la sesión en el reloj del sistema; sirve para calcular el desfase de cada pista.
-    /// `alEmpezarPista` se llama una vez por pista, cuando llega su primer audio.
-    init(carpeta: URL, nombre: String, inicio: CMTime, control: ControlGrabacion,
-         alEmpezarPista: @escaping (Pista) -> Void, alPerderCaptura: @escaping () -> Void) {
-        pistaSistema = EscritorPista(rol: "otros", archivo: carpeta.appendingPathComponent("\(nombre)_sistema.m4a"),
-                                     inicio: inicio, canales: 2, control: control, alEmpezar: alEmpezarPista)
-        pistaMic = EscritorPista(rol: "yo", archivo: carpeta.appendingPathComponent("\(nombre)_mic.m4a"),
-                                 inicio: inicio, canales: 1, control: control, alEmpezar: alEmpezarPista)
+    init(pistaSistema: EscritorPista, pistaMic: EscritorPista, alPerderCaptura: @escaping () -> Void) {
+        self.pistaSistema = pistaSistema
+        self.pistaMic = pistaMic
         self.alPerderCaptura = alPerderCaptura
     }
 
@@ -37,8 +45,7 @@ final class Captura: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
         candado.withLock { stream = nuevo }
     }
 
-    /// Detiene la captura y cierra los dos archivos. Devuelve solo las pistas que recibieron audio.
-    func detener() async -> [Pista] {
+    func detener() async {
         let actual = candado.withLock { () -> SCStream? in
             deteniendo = true
             return stream
@@ -46,13 +53,6 @@ final class Captura: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
         if let actual {
             try? await actual.stopCapture()  // falla si el stream ya se había detenido solo; no importa
         }
-        var pistas: [Pista] = []
-        for escritor in [pistaMic, pistaSistema] {
-            if let pista = await escritor.finalizar() {
-                pistas.append(pista)
-            }
-        }
-        return pistas
     }
 
     /// Arma un stream nuevo con la pantalla actual. Se usa al iniciar y al reconectar.

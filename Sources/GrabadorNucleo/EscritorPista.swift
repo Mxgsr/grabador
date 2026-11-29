@@ -2,7 +2,7 @@ import AVFoundation
 import CoreMedia
 
 /// Escribe una pista de audio en un .m4a (AAC). Todo su trabajo ocurre en `cola`,
-/// la misma cola en la que ScreenCaptureKit entrega los buffers de esta pista.
+/// la misma cola en la que la captura entrega el audio de esta pista.
 /// Por eso es seguro marcarla `@unchecked Sendable`: su estado nunca se toca desde dos hilos a la vez.
 ///
 /// Para aguantar cambios de dispositivo (por ejemplo, conectar unos AirPods a mitad de reunión):
@@ -54,11 +54,23 @@ final class EscritorPista: @unchecked Sendable {
         cola.async { [self] in alEscribir = destino }
     }
 
-    /// Se llama en `cola` por cada buffer que llega.
+    /// Se llama en `cola` por cada buffer de ScreenCaptureKit.
     func agregar(_ buffer: CMSampleBuffer) {
         guard !cerrado, let descripcion = buffer.formatDescription, buffer.numSamples > 0 else { return }
-        // En pausa el buffer se descarta; si no, se corre hacia atrás lo que duraron las pausas anteriores
-        guard let tiempo = control.tiempoEnGrabacion(buffer.presentationTimeStamp) else { return }
+        guard control.tiempoEnGrabacion(buffer.presentationTimeStamp) != nil else { return }  // en pausa
+        let formato = AVAudioFormat(cmAudioFormatDescription: descripcion)
+        guard let pcm = Self.pcm(de: buffer, formato: formato) else {
+            descartados += 1
+            return
+        }
+        agregar(pcm, en: buffer.presentationTimeStamp)
+    }
+
+    /// Se llama en `cola` con cada tramo de audio y el instante en que empieza, en el reloj del sistema.
+    func agregar(_ pcm: AVAudioPCMBuffer, en instante: CMTime) {
+        guard !cerrado, pcm.frameLength > 0 else { return }
+        // En pausa el tramo se descarta; si no, se corre hacia atrás lo que duraron las pausas anteriores
+        guard let tiempo = control.tiempoEnGrabacion(instante) else { return }
 
         if escritor == nil {
             do {
@@ -72,14 +84,14 @@ final class EscritorPista: @unchecked Sendable {
             alEmpezar(pistaActual(primerTiempo: tiempo))
         }
 
-        let formato = AVAudioFormat(cmAudioFormatDescription: descripcion)
+        let formato = pcm.format
         if formato != formatoEntrada {
             cambiarFormatoEntrada(a: formato)
         }
 
-        finReal = tiempo + CMTime(value: CMTimeValue(buffer.numSamples), timescale: CMTimeScale(formato.sampleRate))
+        finReal = tiempo + CMTime(value: CMTimeValue(pcm.frameLength), timescale: CMTimeScale(formato.sampleRate))
 
-        // Si el archivo ya va más adelante que el reloj real, este buffer sobra: se descarta
+        // Si el archivo ya va más adelante que el reloj real, este tramo sobra: se descarta
         // para no acumular deriva. Pasa muy rara vez (redondeos de la conversión).
         if let siguienteTiempo, (siguienteTiempo - tiempo).seconds > Self.huecoMinimo {
             adelantos += 1
@@ -87,8 +99,7 @@ final class EscritorPista: @unchecked Sendable {
         }
         rellenarHueco(hasta: tiempo)
 
-        guard let pcm = Self.pcm(de: buffer, formato: formato),
-              let convertido = convertir(pcm) else {
+        guard let convertido = convertir(pcm) else {
             descartados += 1
             return
         }
@@ -96,7 +107,7 @@ final class EscritorPista: @unchecked Sendable {
         if rol == "yo" && control.micSilenciado {
             Self.silenciar(convertido)
         }
-        // Se escribe pegado al buffer anterior (la conversión puede variar unas pocas muestras);
+        // Se escribe pegado al tramo anterior (la conversión puede variar unas pocas muestras);
         // los huecos reales ya se rellenaron arriba, así que esto no desfasa la pista
         escribir(convertido, en: siguienteTiempo ?? tiempo)
     }
