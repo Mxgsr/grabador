@@ -15,7 +15,7 @@ struct VentanaPrincipal: View {
     var body: some View {
         NavigationSplitView {
             BarraLateral()
-                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 300)
         } detail: {
             Group {
                 if let elegida = modelo.elegida {
@@ -60,7 +60,7 @@ struct BarraLateral: View {
                 ForEach(modelo.recientes) { reciente in
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(reciente.nombre)
+                            Text(Formato.titulo(reciente.nombre))
                                 .lineLimit(1)
                             Text("\(Formato.fecha(reciente.fecha)) · \(Formato.duracion(reciente.duracion))")
                                 .font(.caption)
@@ -174,16 +174,19 @@ struct NuevaGrabacion: View {
 
             HStack(spacing: 5) {
                 Image(systemName: "folder")
+                    .foregroundStyle(.secondary)
                 Text(destino)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                // Abre Ajustes (⌘,), donde se eligen las carpetas
                 SettingsLink {
                     Text("Cambiar…")
+                        .foregroundStyle(Color.accentColor)
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.plain)
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
             .frame(maxWidth: 380)
         }
         .padding(30)
@@ -291,7 +294,7 @@ struct GrabacionEnCurso: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 18)
         }
-        .navigationTitle(modelo.nombreEnCurso)
+        .navigationTitle(Formato.titulo(modelo.nombreEnCurso))
         .navigationSubtitle(subtitulo)
         .toolbar {
             // Mantiene la barra de herramientas mientras se graba y muestra cómo va la transcripción
@@ -455,7 +458,7 @@ struct GrabacionGuardada: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text(grabacion.nombre)
+                        Text(Formato.titulo(grabacion.nombre))
                             .font(.largeTitle.weight(.bold))
                         Text(modelo.textoElegido)
                             .font(grabacion.esNota ? .title3 : .body)
@@ -469,7 +472,7 @@ struct GrabacionGuardada: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle(grabacion.nombre)
+        .navigationTitle(Formato.titulo(grabacion.nombre))
         .navigationSubtitle("\(grabacion.esNota ? "Nota de voz" : "Reunión") · \(Formato.fecha(grabacion.fecha)) · \(Formato.duracion(grabacion.duracion))")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -513,13 +516,12 @@ struct Ajustes: View {
                 carpeta(.transcripciones, "Transcripciones", "Reuniones, como notas .md",
                         ruta: configuracion.destinoNotas, propia: configuracion.carpetaTranscripciones != nil,
                         porDefecto: "Junto a cada audio")
-                carpeta(.notas, "Notas de voz", "El texto, como notas .md",
+                carpeta(.notas, "Notas de voz",
+                        configuracion.carpetaNotas == nil ? "Sin carpeta propia: van con las transcripciones" : "El texto, como notas .md",
                         ruta: configuracion.destinoNotasDeVoz, propia: configuracion.carpetaNotas != nil,
                         porDefecto: "Junto a cada audio")
             } header: {
                 Text("Carpetas")
-            } footer: {
-                Text("Si no eliges carpeta para las notas de voz, van a la de transcripciones.")
             }
 
             Section("Transcripción en vivo") {
@@ -547,7 +549,7 @@ struct Ajustes: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 620, height: 600)
+        .frame(width: 620, height: 470)
     }
 
     private func carpeta(_ cual: CarpetaConfigurable, _ titulo: String, _ detalle: String,

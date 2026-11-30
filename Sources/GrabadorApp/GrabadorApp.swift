@@ -147,6 +147,11 @@ enum Formato {
         segundos < 60 ? "\(Int(segundos.rounded())) s" : "\(Int((segundos / 60).rounded())) min"
     }
 
+    /// El nombre de una grabación para mostrarlo: en los archivos los espacios van como "_"
+    static func titulo(_ nombre: String) -> String {
+        nombre.replacingOccurrences(of: "_", with: " ")
+    }
+
     /// La ruta con ~ en vez de /Users/nombre
     static func rutaCorta(_ url: URL) -> String {
         (url.path as NSString).abbreviatingWithTildeInPath
