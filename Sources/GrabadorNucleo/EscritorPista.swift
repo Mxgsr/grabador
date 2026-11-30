@@ -2,15 +2,21 @@ import AVFoundation
 import CoreMedia
 
 /// Escribe una pista de audio en un .m4a (AAC). Todo su trabajo ocurre en `cola`,
-/// la misma cola en la que ScreenCaptureKit entrega los buffers de esta pista.
+/// la misma cola en la que la captura entrega el audio de esta pista.
 /// Por eso es seguro marcarla `@unchecked Sendable`: su estado nunca se toca desde dos hilos a la vez.
 ///
 /// Para aguantar cambios de dispositivo (por ejemplo, conectar unos AirPods a mitad de reunión):
 /// - todo se convierte a un formato fijo (48 kHz), así el archivo no cambia de formato a mitad de camino;
 /// - si entre dos buffers queda un hueco, se rellena con silencio para que la pista no se desfase.
+///
+/// Las pausas y el micrófono silenciado los decide `ControlGrabacion`, compartido por las dos pistas.
 final class EscritorPista: @unchecked Sendable {
     let cola: DispatchQueue
     private let rol: String
+    private let control: ControlGrabacion
+    /// Recibe cada tramo que se escribe en el archivo (también el silencio de los huecos), con el
+    /// segundo de la sesión en que empieza. Lo usa la transcripción en vivo. Solo se toca en `cola`.
+    private var alEscribir: ((AVAudioPCMBuffer, Double) -> Void)?
     private let archivo: URL
     private let inicio: CMTime
     private let alEmpezar: (Pista) -> Void
@@ -33,8 +39,9 @@ final class EscritorPista: @unchecked Sendable {
     private static let huecoMinimo = 0.05
 
     init(rol: String, archivo: URL, inicio: CMTime, canales: AVAudioChannelCount,
-         alEmpezar: @escaping (Pista) -> Void) {
+         control: ControlGrabacion, alEmpezar: @escaping (Pista) -> Void) {
         self.rol = rol
+        self.control = control
         self.archivo = archivo
         self.inicio = inicio
         self.alEmpezar = alEmpezar
@@ -42,16 +49,34 @@ final class EscritorPista: @unchecked Sendable {
         cola = DispatchQueue(label: "grabador.\(rol)")
     }
 
-    /// Se llama en `cola` por cada buffer que llega.
+    /// Conecta (o desconecta, con nil) la transcripción en vivo. Se puede llamar desde cualquier hilo.
+    func derivar(_ destino: ((AVAudioPCMBuffer, Double) -> Void)?) {
+        cola.async { [self] in alEscribir = destino }
+    }
+
+    /// Se llama en `cola` por cada buffer de ScreenCaptureKit.
     func agregar(_ buffer: CMSampleBuffer) {
         guard !cerrado, let descripcion = buffer.formatDescription, buffer.numSamples > 0 else { return }
-        let tiempo = buffer.presentationTimeStamp
+        guard control.tiempoEnGrabacion(buffer.presentationTimeStamp) != nil else { return }  // en pausa
+        let formato = AVAudioFormat(cmAudioFormatDescription: descripcion)
+        guard let pcm = Self.pcm(de: buffer, formato: formato) else {
+            descartados += 1
+            return
+        }
+        agregar(pcm, en: buffer.presentationTimeStamp)
+    }
+
+    /// Se llama en `cola` con cada tramo de audio y el instante en que empieza, en el reloj del sistema.
+    func agregar(_ pcm: AVAudioPCMBuffer, en instante: CMTime) {
+        guard !cerrado, pcm.frameLength > 0 else { return }
+        // En pausa el tramo se descarta; si no, se corre hacia atrás lo que duraron las pausas anteriores
+        guard let tiempo = control.tiempoEnGrabacion(instante) else { return }
 
         if escritor == nil {
             do {
                 escritor = try EscritorAAC(archivo: archivo, formato: formatoSalida, primerTiempo: tiempo)
             } catch {
-                print("⚠️  No pude crear \(archivo.lastPathComponent): \(error)")
+                Bitacora.anotar("⚠️  No pude crear \(archivo.lastPathComponent): \(error)")
                 cerrado = true
                 return
             }
@@ -59,14 +84,14 @@ final class EscritorPista: @unchecked Sendable {
             alEmpezar(pistaActual(primerTiempo: tiempo))
         }
 
-        let formato = AVAudioFormat(cmAudioFormatDescription: descripcion)
+        let formato = pcm.format
         if formato != formatoEntrada {
             cambiarFormatoEntrada(a: formato)
         }
 
-        finReal = tiempo + CMTime(value: CMTimeValue(buffer.numSamples), timescale: CMTimeScale(formato.sampleRate))
+        finReal = tiempo + CMTime(value: CMTimeValue(pcm.frameLength), timescale: CMTimeScale(formato.sampleRate))
 
-        // Si el archivo ya va más adelante que el reloj real, este buffer sobra: se descarta
+        // Si el archivo ya va más adelante que el reloj real, este tramo sobra: se descarta
         // para no acumular deriva. Pasa muy rara vez (redondeos de la conversión).
         if let siguienteTiempo, (siguienteTiempo - tiempo).seconds > Self.huecoMinimo {
             adelantos += 1
@@ -74,12 +99,15 @@ final class EscritorPista: @unchecked Sendable {
         }
         rellenarHueco(hasta: tiempo)
 
-        guard let pcm = Self.pcm(de: buffer, formato: formato),
-              let convertido = convertir(pcm) else {
+        guard let convertido = convertir(pcm) else {
             descartados += 1
             return
         }
-        // Se escribe pegado al buffer anterior (la conversión puede variar unas pocas muestras);
+        // Silenciado: la pista sigue avanzando, pero con ceros, para no desfasarse
+        if rol == "yo" && control.micSilenciado {
+            Self.silenciar(convertido)
+        }
+        // Se escribe pegado al tramo anterior (la conversión puede variar unas pocas muestras);
         // los huecos reales ya se rellenaron arriba, así que esto no desfasa la pista
         escribir(convertido, en: siguienteTiempo ?? tiempo)
     }
@@ -90,9 +118,9 @@ final class EscritorPista: @unchecked Sendable {
         let fuente = rol == "yo" ? "de tu micrófono" : "del sistema"
         let descripcion = "\(Int(formato.sampleRate)) Hz, \(formato.channelCount) \(formato.channelCount == 1 ? "canal" : "canales")"
         if formatoEntrada == nil {
-            print("  ✓ Llegó audio \(fuente) (\(descripcion))")
+            Bitacora.anotar("  ✓ Llegó audio \(fuente) (\(descripcion))")
         } else {
-            print("  🎧 Cambió el formato \(fuente): ahora \(descripcion). Sigo grabando.")
+            Bitacora.anotar("  🎧 Cambió el formato \(fuente): ahora \(descripcion). Sigo grabando.")
         }
         formatoEntrada = formato
         if formato == formatoSalida {
@@ -137,7 +165,7 @@ final class EscritorPista: @unchecked Sendable {
 
         huecos.append(Hueco(inicioS: Self.redondear((siguienteTiempo - inicio).seconds),
                             duracionS: Self.redondear(segundos)))
-        print("  ⏸  Hueco de \(String(format: "%.2f", segundos)) s en \(archivo.lastPathComponent); lo relleno con silencio.")
+        Bitacora.anotar("  ⏸  Hueco de \(String(format: "%.2f", segundos)) s en \(archivo.lastPathComponent); lo relleno con silencio.")
         var restantes = AVAudioFrameCount((segundos * formatoSalida.sampleRate).rounded())
         var cursor = siguienteTiempo
         while restantes > 0 {
@@ -159,7 +187,7 @@ final class EscritorPista: @unchecked Sendable {
             descartados += 1
             // Si el escritor falló, ya no aceptará nada más: avisamos de inmediato en vez de descartar en silencio
             if escritor.fallo {
-                print("\n⚠️  Se dejó de grabar \(archivo.lastPathComponent): \(escritor.error)")
+                Bitacora.anotar("\n⚠️  Se dejó de grabar \(archivo.lastPathComponent): \(escritor.error)")
                 cerrado = true
             }
             return
@@ -167,6 +195,15 @@ final class EscritorPista: @unchecked Sendable {
         let duracion = CMTime(value: CMTimeValue(pcm.frameLength), timescale: CMTimeScale(formatoSalida.sampleRate))
         siguienteTiempo = tiempo + duracion
         cuadrosEscritos += AVAudioFramePosition(pcm.frameLength)
+        alEscribir?(pcm, (tiempo - inicio).seconds)
+    }
+
+    /// Deja el buffer en silencio (el formato de salida siempre es float, un plano por canal).
+    private static func silenciar(_ pcm: AVAudioPCMBuffer) {
+        guard let canales = pcm.floatChannelData else { return }
+        for canal in 0..<Int(pcm.format.channelCount) {
+            canales[canal].update(repeating: 0, count: Int(pcm.frameLength))
+        }
     }
 
     // MARK: Cierre
@@ -176,22 +213,23 @@ final class EscritorPista: @unchecked Sendable {
         await withCheckedContinuation { continuacion in
             cola.async { [self] in
                 cerrado = true
+                alEscribir = nil
                 guard let escritor else {
                     continuacion.resume(returning: nil)
                     return
                 }
                 escritor.finalizar { [self] completo in
                     if descartados > 0 {
-                        print("  ℹ \(descartados) buffers descartados en \(archivo.lastPathComponent)")
+                        Bitacora.anotar("  ℹ \(descartados) buffers descartados en \(archivo.lastPathComponent)")
                     }
                     if !huecos.isEmpty {
-                        print("  ℹ \(huecos.count) \(huecos.count == 1 ? "hueco rellenado" : "huecos rellenados") con silencio en \(archivo.lastPathComponent)")
+                        Bitacora.anotar("  ℹ \(huecos.count) \(huecos.count == 1 ? "hueco rellenado" : "huecos rellenados") con silencio en \(archivo.lastPathComponent)")
                     }
                     if adelantos > 0 {
-                        print("  ℹ \(adelantos) buffers sobrantes descartados en \(archivo.lastPathComponent) para no adelantarse")
+                        Bitacora.anotar("  ℹ \(adelantos) buffers sobrantes descartados en \(archivo.lastPathComponent) para no adelantarse")
                     }
                     guard completo else {
-                        print("⚠️  \(archivo.lastPathComponent) quedó inservible y no se anota en el JSON: \(escritor.error)")
+                        Bitacora.anotar("⚠️  \(archivo.lastPathComponent) quedó inservible y no se anota en el JSON: \(escritor.error)")
                         continuacion.resume(returning: nil)
                         return
                     }
@@ -217,7 +255,7 @@ final class EscritorPista: @unchecked Sendable {
         pista.derivaS = Self.redondear(deriva)
         pista.huecos = huecos
         if abs(deriva) > 0.1 {
-            print("⚠️  \(archivo.lastPathComponent) se desvió \(String(format: "%+.2f", deriva)) s del reloj real.")
+            Bitacora.anotar("⚠️  \(archivo.lastPathComponent) se desvió \(String(format: "%+.2f", deriva)) s del reloj real.")
         }
         return pista
     }

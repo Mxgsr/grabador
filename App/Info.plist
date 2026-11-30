@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>es</string>
+	<key>CFBundleDisplayName</key>
+	<string>Grabador</string>
+	<key>CFBundleIconFile</key>
+	<string>Grabador</string>
+	<key>CFBundleExecutable</key>
+	<string>Grabador</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.mxgsr.grabador</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Grabador</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.4.0</string>
+	<key>CFBundleVersion</key>
+	<string>4</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<!-- Textos de los avisos de permiso de macOS -->
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Grabador graba lo que suena en tu Mac durante una reunión, en un archivo local. No graba la pantalla.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Grabador graba tu micrófono en un archivo de tu Mac. El audio no sale de tu computador.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Grabador transcribe en vivo dentro de tu Mac, sin enviar el audio a internet.</string>
+</dict>
+</plist>
