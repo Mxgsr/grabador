@@ -276,6 +276,7 @@ final class Modelo: ObservableObject {
 
     /// Lee las últimas grabaciones de la carpeta de audios (las más nuevas primero).
     func cargarRecientes() {
+        guard !mostrandoEjemplo else { return }
         let configuracion = configuracion
         let fechas = ISO8601DateFormatter()
         let carpetas = ((try? FileManager.default.contentsOfDirectory(
@@ -436,6 +437,58 @@ final class Modelo: ObservableObject {
         // Casi siempre va al final; se busca hacia atrás por si la otra pista iba adelantada
         let posicion = finales.lastIndex { $0.inicioS <= fragmento.inicioS }.map { $0 + 1 } ?? 0
         finales.insert(fragmento, at: posicion)
+    }
+
+    // MARK: Ejemplos
+
+    /// Pantallas con datos inventados, para `Grabador --instantaneas <carpeta>` (ver `Instantaneas`).
+    enum Ejemplo: String, CaseIterable {
+        case inicio, grabando, nota, ajustes
+    }
+
+    private var mostrandoEjemplo = false
+
+    func mostrarEjemplo(_ ejemplo: Ejemplo) {
+        mostrandoEjemplo = true
+        let base = URL(fileURLWithPath: "/ejemplo", isDirectory: true)
+        let ahora = Date()
+        recientes = [
+            Reciente(carpeta: base.appendingPathComponent("a"), nombre: "idea_para_la_app", esNota: true,
+                     fecha: ahora.addingTimeInterval(-1_800), duracion: 95, nota: nil),
+            Reciente(carpeta: base.appendingPathComponent("b"), nombre: "reu_equipo", esNota: false,
+                     fecha: ahora.addingTimeInterval(-90_000), duracion: 2_710, nota: nil),
+            Reciente(carpeta: base.appendingPathComponent("c"), nombre: "pendientes_semana", esNota: true,
+                     fecha: ahora.addingTimeInterval(-180_000), duracion: 48, nota: nil),
+        ]
+        estado = .listo
+        seleccion = .nueva
+        aviso = nil
+        finales = []
+        provisorios = [:]
+        switch ejemplo {
+        case .inicio, .ajustes:
+            break
+        case .grabando:
+            estado = .grabando
+            modoEnCurso = .reunion
+            nombreEnCurso = "reu_equipo"
+            segundos = 754
+            estadoEnVivo = "Transcribiendo en vivo (es-CL)"
+            finales = [
+                FragmentoEnVivo(rol: "otros", inicioS: 731, finS: 736, texto: "Entonces dejamos la entrega para el jueves y el viernes revisamos juntos lo que falte.", esFinal: true),
+                FragmentoEnVivo(rol: "yo", inicioS: 738, finS: 742, texto: "Perfecto. Yo me encargo de mandar la minuta hoy en la tarde.", esFinal: true),
+                FragmentoEnVivo(rol: "otros", inicioS: 744, finS: 749, texto: "Buenísimo. ¿Puedes incluir también los compromisos de la semana pasada?", esFinal: true),
+            ]
+            provisorios = ["yo": FragmentoEnVivo(rol: "yo", inicioS: 751, finS: 753, texto: "Sí, los agrego al final de la", esFinal: false)]
+        case .nota:
+            seleccion = .grabacion(recientes[0].carpeta)
+            textoElegido = """
+            Idea para la app: que al terminar una reunión me proponga los compromisos con fecha y \
+            el primer paso de cada uno, y que los deje listos para copiar a la nota diaria.
+
+            También revisar si conviene agrupar las notas de voz por día en una sola nota.
+            """
+        }
     }
 
     // MARK: Auxiliares

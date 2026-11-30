@@ -75,6 +75,16 @@ struct Etiqueta: View {
 
 final class Delegado: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // `Grabador --instantaneas <carpeta>`: dibuja las pantallas con datos de ejemplo y sale
+        if let indice = CommandLine.arguments.firstIndex(of: "--instantaneas"),
+           CommandLine.arguments.indices.contains(indice + 1) {
+            let carpeta = URL(fileURLWithPath: CommandLine.arguments[indice + 1], isDirectory: true)
+            Task { @MainActor in
+                await Instantaneas.generar(en: carpeta)
+                exit(0)
+            }
+            return
+        }
         Registro.configurar()
         Modelo.compartido.cargarRecientes()
     }

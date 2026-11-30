@@ -15,6 +15,15 @@ package struct FragmentoEnVivo: Identifiable, Sendable, Equatable {
     package let esFinal: Bool
 
     package var etiqueta: String { rol == "yo" ? "Yo" : "Otros" }
+
+    package init(id: UUID = UUID(), rol: String, inicioS: Double, finS: Double, texto: String, esFinal: Bool) {
+        self.id = id
+        self.rol = rol
+        self.inicioS = inicioS
+        self.finS = finS
+        self.texto = texto
+        self.esFinal = esFinal
+    }
 }
 
 /// Transcripción en vivo con SpeechAnalyzer de Apple (macOS 26 o superior): de las dos pistas en
