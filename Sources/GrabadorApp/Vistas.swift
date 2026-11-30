@@ -61,6 +61,7 @@ struct BarraLateral: View {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(Formato.titulo(reciente.nombre))
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                             Text("\(Formato.fecha(reciente.fecha)) · \(Formato.duracion(reciente.duracion))")
                                 .font(.caption)
@@ -549,7 +550,7 @@ struct Ajustes: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 620, height: 470)
+        .frame(width: 620, height: 484)
     }
 
     private func carpeta(_ cual: CarpetaConfigurable, _ titulo: String, _ detalle: String,
