@@ -157,6 +157,11 @@ grabador config --transcriptor /ruta/a/transcriptor
 
 Una ventana normal (con ícono en el Dock) para grabar **reuniones** y **notas de voz**, más un ícono en la barra de menú con los controles rápidos. Usa el mismo núcleo, las mismas carpetas y el mismo formato que el CLI.
 
+- **Barra lateral:** "Nueva grabación" y la lista de grabaciones guardadas. Al elegir una se ve su texto, con botones para copiarlo, abrir la nota y mostrar los audios en Finder.
+- **Mientras grabas:** la transcripción ocupa la ventana y los controles flotan abajo (tiempo, pausar, silenciar, descartar y terminar).
+- **Menú Grabación:** grabar reunión (⌘R), grabar nota de voz (⌘N), pausar (⌘P), silenciar micrófono (⇧⌘M) y terminar y guardar (⌘S).
+- **Ajustes (⌘,):** las carpetas de audios, de transcripciones y de notas de voz, y el idioma de la transcripción en vivo. Es la misma configuración de `grabador config`.
+
 ### Instalarla
 
 Desde la carpeta del repo:
@@ -193,7 +198,7 @@ Graba tu micrófono y el audio del sistema en pistas separadas.
 Graba solo tu micrófono y deja lo que dijiste como texto corrido.
 
 - Al terminar, la nota queda como `.md` (con fecha, duración y la ruta del audio) en la carpeta de notas, y su texto aparece en la ventana listo para **copiar**.
-- La carpeta de notas es la de `grabador config --notas`; sin ella, la de `--transcripciones`; sin ninguna, junto al audio.
+- La carpeta de notas se elige en **Ajustes (⌘,)** o con `grabador config --notas`; sin ella, se usa la de transcripciones; sin ninguna, queda junto al audio.
 - El audio queda en la carpeta de audios, en `<nombre>_mic.m4a`.
 
 ### Transcripción
@@ -201,7 +206,7 @@ Graba solo tu micrófono y deja lo que dijiste como texto corrido.
 - **Transcribir mientras grabo** usa **SpeechAnalyzer** de Apple (macOS 26). En una reunión, tu micrófono aparece como **Yo** y el audio del sistema como **Otros**. La frase en curso se ve en gris y se corrige sola al cerrarse.
 - **Mejorar con Transcriptor Pro al terminar** vuelve a transcribir con Whisper en segundo plano: tarda más, pero es más preciso. En una reunión reconoce hablantes; en una nota de voz reemplaza el texto de la nota. Lo que imprime queda en `transcriptor.log`.
 - **Privacidad:** todo se procesa en el Mac y el audio nunca sale de él. La primera vez, macOS descarga desde Apple el modelo de español (una sola vez, lo administra el sistema). Después funciona sin internet.
-- **Idioma:** por defecto español con la región de tu Mac (por ejemplo `es-CL`). Para fijarlo: `grabador config --idioma es-ES`.
+- **Idioma:** por defecto español con la región de tu Mac (por ejemplo `es-CL`). Se cambia en Ajustes o con `grabador config --idioma es-ES`.
 
 ### Otros detalles
 

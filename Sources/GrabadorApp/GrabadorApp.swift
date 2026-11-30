@@ -3,8 +3,9 @@ import Foundation
 import GrabadorNucleo
 import SwiftUI
 
-/// Grabador: una ventana normal para grabar reuniones y notas de voz, y un ícono en la barra de
-/// menú con los controles rápidos (se puede cerrar la ventana y seguir grabando desde ahí).
+/// Grabador: una ventana normal para grabar reuniones y notas de voz, la ventana de Ajustes (⌘,)
+/// y un ícono en la barra de menú con los controles rápidos (se puede cerrar la ventana y seguir
+/// grabando desde ahí).
 @main
 struct GrabadorApp: App {
     @NSApplicationDelegateAdaptor(Delegado.self) private var delegado
@@ -15,7 +16,35 @@ struct GrabadorApp: App {
             VentanaPrincipal()
                 .environmentObject(modelo)
         }
-        .defaultSize(width: 820, height: 560)
+        .defaultSize(width: 920, height: 620)
+        .commands {
+            // El menú "Grabación" de la barra superior, con sus atajos de teclado
+            CommandMenu("Grabación") {
+                Button("Grabar reunión") { Task { await modelo.iniciar(.reunion) } }
+                    .keyboardShortcut("r")
+                    .disabled(modelo.ocupado)
+                Button("Grabar nota de voz") { Task { await modelo.iniciar(.nota) } }
+                    .keyboardShortcut("n")
+                    .disabled(modelo.ocupado)
+                Divider()
+                Button(modelo.pausado ? "Reanudar" : "Pausar") { modelo.alternarPausa() }
+                    .keyboardShortcut("p")
+                    .disabled(!modelo.grabando)
+                Button(modelo.micSilenciado ? "Activar mi micrófono" : "Silenciar mi micrófono") { modelo.alternarMicrofono() }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                    .disabled(!modelo.grabando || modelo.modoEnCurso == .nota)
+                Button("Terminar y guardar") { Task { await modelo.terminar() } }
+                    .keyboardShortcut("s")
+                    .disabled(!modelo.grabando)
+                Button("Descartar…") { modelo.confirmarDescarte = true }
+                    .disabled(!modelo.grabando)
+            }
+        }
+
+        Settings {
+            Ajustes()
+                .environmentObject(modelo)
+        }
 
         MenuBarExtra {
             PanelDeBarra()
@@ -106,6 +135,11 @@ enum Formato {
     /// "3 min" o "45 s"
     static func duracion(_ segundos: TimeInterval) -> String {
         segundos < 60 ? "\(Int(segundos.rounded())) s" : "\(Int((segundos / 60).rounded())) min"
+    }
+
+    /// La ruta con ~ en vez de /Users/nombre
+    static func rutaCorta(_ url: URL) -> String {
+        (url.path as NSString).abbreviatingWithTildeInPath
     }
 
     static func fecha(_ fecha: Date?) -> String {

@@ -2,29 +2,35 @@ import AppKit
 import Foundation
 import GrabadorNucleo
 
-/// Una grabación ya terminada, con su texto, para mostrarla en la ventana.
-struct Terminada: Equatable {
-    let modo: Grabacion.Modo
-    let nombre: String
-    let carpeta: URL
-    var nota: URL?       // la nota .md, si se escribió
-    var texto: String    // vacío si no hubo transcripción
-    let duracion: TimeInterval
-}
-
-/// Una grabación anterior, leída de la carpeta de audios.
-struct Reciente: Identifiable {
+/// Una grabación guardada, leída de la carpeta de audios, para la barra lateral.
+struct Reciente: Identifiable, Equatable {
     let carpeta: URL
     let nombre: String
     let esNota: Bool
     let fecha: Date?
     let duracion: TimeInterval
-    let nota: URL?
+    let nota: URL?  // la nota .md, si existe
     var id: URL { carpeta }
+}
+
+/// Lo que está elegido en la barra lateral.
+enum Seleccion: Hashable {
+    /// La pantalla para grabar (o la grabación en curso)
+    case nueva
+    /// Una grabación guardada, por su carpeta
+    case grabacion(URL)
+}
+
+/// Las carpetas que se eligen en Ajustes.
+enum CarpetaConfigurable {
+    case audios, transcripciones, notas
 }
 
 /// El estado de la app y las acciones de los botones. Vive en el hilo principal (la interfaz)
 /// y le delega el trabajo pesado al núcleo (`Grabacion`, `TranscripcionEnVivo`, `Transcripcion`).
+///
+/// Todo el estado de las vistas está aquí, como `@Published`: con solo las Command Line Tools
+/// (sin Xcode) el compilador no trae la macro de `@State`, así que las vistas no guardan nada.
 @MainActor
 final class Modelo: ObservableObject {
     static let compartido = Modelo()
@@ -33,6 +39,8 @@ final class Modelo: ObservableObject {
         case listo, iniciando, grabando, cerrando
     }
 
+    // MARK: Grabación en curso
+
     @Published private(set) var estado: Estado = .listo
     @Published private(set) var pausado = false
     @Published private(set) var micSilenciado = false
@@ -40,12 +48,19 @@ final class Modelo: ObservableObject {
     @Published private(set) var mostrarRecordatorio = false
     /// Qué se está grabando ahora (o lo último que se grabó)
     @Published private(set) var modoEnCurso: Grabacion.Modo = .reunion
-
-    /// Muestra la pregunta "¿Descartar esta grabación?". Va aquí y no como @State en la vista porque,
-    /// con solo las Command Line Tools (sin Xcode), el compilador no trae la macro de @State.
+    @Published private(set) var nombreEnCurso = ""
+    /// Muestra la pregunta "¿Descartar esta grabación?"
     @Published var confirmarDescarte = false
 
-    /// Lo elegido en la ventana antes de grabar
+    /// Frases cerradas, ordenadas por tiempo
+    @Published private(set) var finales: [FragmentoEnVivo] = []
+    /// La frase en curso de cada pista ("yo", "otros"), que se va corrigiendo mientras se habla
+    @Published private(set) var provisorios: [String: FragmentoEnVivo] = [:]
+    /// Estado de la transcripción en vivo: idioma, descarga del modelo o por qué no está
+    @Published private(set) var estadoEnVivo: String?
+
+    // MARK: Lo elegido antes de grabar
+
     @Published var modo: Grabacion.Modo {
         didSet { UserDefaults.standard.set(modo.rawValue, forKey: "modo") }
     }
@@ -58,20 +73,22 @@ final class Modelo: ObservableObject {
         didSet { UserDefaults.standard.set(transcribirAlTerminar, forKey: "transcribirAlTerminar") }
     }
 
-    /// Frases cerradas, ordenadas por tiempo
-    @Published private(set) var finales: [FragmentoEnVivo] = []
-    /// La frase en curso de cada pista ("yo", "otros"), que se va corrigiendo mientras se habla
-    @Published private(set) var provisorios: [String: FragmentoEnVivo] = [:]
-    /// Estado de la transcripción en vivo: idioma, descarga del modelo o por qué no está
-    @Published private(set) var estadoEnVivo: String?
+    // MARK: Grabaciones guardadas
 
-    /// Último aviso importante (permisos, errores); se muestra en la ventana
+    @Published private(set) var recientes: [Reciente] = []
+    @Published var seleccion: Seleccion? = .nueva {
+        didSet { cargarTextoElegido() }
+    }
+    /// El texto de la grabación elegida en la barra lateral (vacío si no tiene)
+    @Published private(set) var textoElegido = ""
+
+    /// Último aviso importante (permisos, errores, "Nota guardada")
     @Published private(set) var aviso: String?
     /// Lo que se está haciendo después de grabar (mezcla, Transcriptor Pro)
     @Published private(set) var trabajoDeFondo: String?
-    /// La última grabación terminada, para ver y copiar su texto
-    @Published var ultima: Terminada?
-    @Published private(set) var recientes: [Reciente] = []
+
+    /// Carpetas e idioma; es el mismo archivo que usa `grabador config`
+    @Published private(set) var configuracion = Configuracion.leer()
 
     private var grabacion: Grabacion?
     private var transcripcionEnVivo: TranscripcionEnVivo?
@@ -92,6 +109,12 @@ final class Modelo: ObservableObject {
         finales + provisorios.values.sorted { $0.inicioS < $1.inicioS }
     }
 
+    /// La grabación elegida en la barra lateral, si es una guardada.
+    var elegida: Reciente? {
+        guard case .grabacion(let carpeta) = seleccion else { return nil }
+        return recientes.first { $0.carpeta == carpeta }
+    }
+
     // MARK: Grabar
 
     func iniciar(_ modoPedido: Grabacion.Modo? = nil) async {
@@ -100,8 +123,8 @@ final class Modelo: ObservableObject {
         let modo = modo
         estado = .iniciando
         aviso = nil
+        configuracion = Configuracion.leer()  // por si se cambió con `grabador config`
 
-        let configuracion = Configuracion.leer()
         // Respaldo por si la captura de solo audio falla en algún Mac:
         //   defaults write local.mxgsr.grabador capturaPorPantalla -bool true
         let fuente: Grabacion.Fuente = UserDefaults.standard.bool(forKey: "capturaPorPantalla") ? .pantalla : .audio
@@ -121,14 +144,15 @@ final class Modelo: ObservableObject {
                 })
             grabacion = nueva
             modoEnCurso = modo
+            nombreEnCurso = nueva.sesion.nombre
             finales = []
             provisorios = [:]
             estadoEnVivo = nil
             pausado = false
             micSilenciado = false
             segundos = 0
-            ultima = nil
             estado = .grabando
+            seleccion = .nueva  // la barra lateral vuelve a la grabación en curso
             empezarReloj()
             if modo == .reunion { recordar() }
             if enVivo {
@@ -173,22 +197,15 @@ final class Modelo: ObservableObject {
             guardandoEn: carpeta.appendingPathComponent("\(nombre)_en_vivo.txt")) ?? []
         provisorios = [:]
 
-        var terminada = Terminada(modo: grabacion.modo, nombre: nombre, carpeta: carpeta, nota: nil,
-                                  texto: "", duracion: resultado.duracion)
-        if grabacion.modo == .nota {
-            terminada.texto = TranscripcionEnVivo.textoCorrido(frases)
-            // La nota de voz queda escrita de inmediato con el texto en vivo
-            if !terminada.texto.isEmpty, let metadatos = try? grabacion.metadatos() {
-                terminada.nota = try? Transcripcion.escribirNota(
-                    metadatos, carpetaAudio: carpeta, texto: terminada.texto,
-                    destino: Configuracion.leer().destinoNotasDeVoz)
-            }
-        } else {
-            terminada.texto = TranscripcionEnVivo.conversacion(frases)
+        // La nota de voz queda escrita de inmediato con el texto en vivo
+        if grabacion.modo == .nota, !frases.isEmpty, let metadatos = try? grabacion.metadatos() {
+            _ = try? Transcripcion.escribirNota(
+                metadatos, carpetaAudio: carpeta, texto: TranscripcionEnVivo.textoCorrido(frases),
+                destino: configuracion.destinoNotasDeVoz)
         }
-        ultima = terminada
         estado = .listo
         cargarRecientes()
+        seleccion = .grabacion(carpeta)  // se muestra lo recién grabado, con su texto
 
         guard !paraSalir else { return }
         guard !resultado.pistas.isEmpty else {
@@ -236,16 +253,13 @@ final class Modelo: ObservableObject {
                 _ = try await grabacion.mezclar()
             }
             if transcribirAlTerminar {
-                trabajoDeFondo = "Transcribiendo con Transcriptor Pro… (puede tardar varios minutos)"
+                trabajoDeFondo = "Transcribiendo con Transcriptor Pro…"
                 let registro = carpeta.appendingPathComponent("transcriptor.log")
+                let configuracion = configuracion
                 // Transcriptor Pro es un proceso aparte que bloquea mientras corre: fuera del hilo principal
-                let nota = try await Task.detached {
-                    try await Transcripcion.ejecutar(en: carpeta, registro: registro)
+                try await Task.detached {
+                    try await Transcripcion.ejecutar(en: carpeta, configuracion: configuracion, registro: registro)
                 }.value
-                if ultima?.carpeta == carpeta {
-                    ultima?.nota = nota
-                    if let texto = Self.cuerpo(deNota: nota) { ultima?.texto = texto }
-                }
                 aviso = "Transcripción de Transcriptor Pro lista."
             } else {
                 aviso = grabacion.modo == .nota ? "Nota guardada." : "Grabación guardada."
@@ -255,14 +269,54 @@ final class Modelo: ObservableObject {
         }
         trabajoDeFondo = nil
         cargarRecientes()
+        cargarTextoElegido()  // si se está mirando esa grabación, toma el texto nuevo
     }
 
-    // MARK: Después de grabar
+    // MARK: Grabaciones guardadas
+
+    /// Lee las últimas grabaciones de la carpeta de audios (las más nuevas primero).
+    func cargarRecientes() {
+        let configuracion = configuracion
+        let fechas = ISO8601DateFormatter()
+        let carpetas = ((try? FileManager.default.contentsOfDirectory(
+            at: configuracion.carpetaDeAudios, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.hasDirectoryPath }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        recientes = carpetas.prefix(50).compactMap { carpeta -> Reciente? in
+            let archivos = (try? FileManager.default.contentsOfDirectory(at: carpeta, includingPropertiesForKeys: nil)) ?? []
+            guard let json = archivos.first(where: { $0.pathExtension == "json" && !$0.lastPathComponent.contains(".blocks.") }),
+                  let metadatos = try? Metadatos.leer(de: json) else { return nil }
+            let destino = (metadatos.esNota ? configuracion.destinoNotasDeVoz : configuracion.destinoNotas) ?? carpeta
+            let nota = destino.appendingPathComponent("\(carpeta.lastPathComponent).md")
+            return Reciente(carpeta: carpeta, nombre: metadatos.nombre, esNota: metadatos.esNota,
+                            fecha: fechas.date(from: metadatos.inicio), duracion: metadatos.duracionS,
+                            nota: FileManager.default.fileExists(atPath: nota.path) ? nota : nil)
+        }
+        // Si la grabación elegida ya no está (se descartó o cambió la carpeta), se vuelve al inicio
+        if case .grabacion = seleccion, elegida == nil {
+            seleccion = .nueva
+        }
+    }
+
+    /// Carga el texto de la grabación elegida: el de su nota y, si no tiene, el de la transcripción en vivo.
+    private func cargarTextoElegido() {
+        guard let elegida else {
+            textoElegido = ""
+            return
+        }
+        if let nota = elegida.nota, let cuerpo = Self.cuerpo(deNota: nota), !cuerpo.isEmpty {
+            textoElegido = cuerpo
+            return
+        }
+        let enVivo = elegida.carpeta.appendingPathComponent("\(elegida.nombre)_en_vivo.txt")
+        textoElegido = ((try? String(contentsOf: enVivo, encoding: .utf8)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     func copiarTexto() {
-        guard let texto = ultima?.texto, !texto.isEmpty else { return }
+        guard !textoElegido.isEmpty else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(texto, forType: .string)
+        NSPasteboard.general.setString(textoElegido, forType: .string)
         aviso = "Texto copiado."
     }
 
@@ -274,30 +328,6 @@ final class Modelo: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([carpeta])
     }
 
-    func abrirCarpetaDeAudios() {
-        NSWorkspace.shared.open(Configuracion.leer().carpetaDeAudios)
-    }
-
-    /// Lee las últimas grabaciones de la carpeta de audios (las más nuevas primero).
-    func cargarRecientes() {
-        let configuracion = Configuracion.leer()
-        let fechas = ISO8601DateFormatter()
-        let carpetas = ((try? FileManager.default.contentsOfDirectory(
-            at: configuracion.carpetaDeAudios, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.hasDirectoryPath }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
-        recientes = carpetas.prefix(30).compactMap { carpeta -> Reciente? in
-            let archivos = (try? FileManager.default.contentsOfDirectory(at: carpeta, includingPropertiesForKeys: nil)) ?? []
-            guard let json = archivos.first(where: { $0.pathExtension == "json" && !$0.lastPathComponent.contains(".blocks.") }),
-                  let metadatos = try? Metadatos.leer(de: json) else { return nil }
-            let destino = (metadatos.esNota ? configuracion.destinoNotasDeVoz : configuracion.destinoNotas) ?? carpeta
-            let nota = destino.appendingPathComponent("\(carpeta.lastPathComponent).md")
-            return Reciente(carpeta: carpeta, nombre: metadatos.nombre, esNota: metadatos.esNota,
-                            fecha: fechas.date(from: metadatos.inicio), duracion: metadatos.duracionS,
-                            nota: FileManager.default.fileExists(atPath: nota.path) ? nota : nil)
-        }
-    }
-
     /// El texto de una nota .md, sin las propiedades de arriba ni el título.
     private static func cuerpo(deNota nota: URL) -> String? {
         guard let contenido = try? String(contentsOf: nota, encoding: .utf8) else { return nil }
@@ -306,6 +336,63 @@ final class Modelo: ObservableObject {
         let lineas = sinPropiedades.split(separator: "\n", omittingEmptySubsequences: false)
             .drop { $0.trimmingCharacters(in: .whitespaces).isEmpty || $0.hasPrefix("# ") }
         return lineas.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: Ajustes
+
+    /// Abre el selector de carpetas de macOS y guarda la elegida.
+    func elegirCarpeta(_ cual: CarpetaConfigurable) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Elegir"
+        switch cual {
+        case .audios:
+            panel.message = "Carpeta para los audios. Mejor fuera de iCloud y de tu vault."
+            panel.directoryURL = configuracion.carpetaDeAudios
+        case .transcripciones:
+            panel.message = "Carpeta para las transcripciones de reuniones (.md)."
+            panel.directoryURL = configuracion.destinoNotas
+        case .notas:
+            panel.message = "Carpeta para las notas de voz (.md)."
+            panel.directoryURL = configuracion.destinoNotasDeVoz
+        }
+        guard panel.runModal() == .OK, let carpeta = panel.url else { return }
+        cambiarCarpeta(cual, a: carpeta.path)
+    }
+
+    /// Con nil, la carpeta vuelve a su valor por defecto.
+    func cambiarCarpeta(_ cual: CarpetaConfigurable, a ruta: String?) {
+        switch cual {
+        case .audios: configuracion.carpetaAudios = ruta
+        case .transcripciones: configuracion.carpetaTranscripciones = ruta
+        case .notas: configuracion.carpetaNotas = ruta
+        }
+        guardarConfiguracion()
+    }
+
+    /// Con nil, se usa español con la región del sistema.
+    func cambiarIdioma(_ idioma: String?) {
+        configuracion.idiomaEnVivo = idioma
+        guardarConfiguracion()
+    }
+
+    /// Aviso si la carpeta de audios parece sincronizarse con la nube.
+    var avisoDeSincronizacion: String? {
+        Sesion.avisoSincronizacion(para: configuracion.carpetaDeAudios.appendingPathComponent("x")) == nil
+            ? nil : "Esta carpeta podría sincronizarse con la nube. Para que los audios no salgan del Mac, elige otra."
+    }
+
+    private func guardarConfiguracion() {
+        do {
+            try configuracion.guardar()
+        } catch {
+            aviso = "No pude guardar los ajustes: \(error.localizedDescription)"
+        }
+        cargarRecientes()
+        cargarTextoElegido()
     }
 
     // MARK: Transcripción en vivo
@@ -367,10 +454,12 @@ final class Modelo: ObservableObject {
 
     private func empezarReloj() {
         reloj?.invalidate()
-        reloj = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+        reloj = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
             MainActor.assumeIsolated {
                 let modelo = Modelo.compartido
-                modelo.segundos = modelo.grabacion?.segundosGrabados ?? modelo.segundos
+                // Solo se publica al cambiar el segundo: así la ventana no se redibuja de más
+                let ahora = (modelo.grabacion?.segundosGrabados ?? modelo.segundos).rounded(.down)
+                if ahora != modelo.segundos { modelo.segundos = ahora }
             }
         }
     }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Ajustes que se eligen una vez y se guardan en ~/.config/grabador/config.json.
-package struct Configuracion: Codable {
+package struct Configuracion: Codable, Sendable {
     /// Dónde van los audios y su JSON. Conviene que quede fuera de iCloud y del vault de Obsidian.
     package var carpetaAudios: String?
     /// Dónde va la nota .md con la transcripción, por ejemplo una carpeta de tu vault de Obsidian.
