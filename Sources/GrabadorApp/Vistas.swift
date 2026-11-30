@@ -268,7 +268,10 @@ struct GrabacionEnCurso: View {
                     .frame(maxWidth: 720, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
-                .defaultScrollAnchor(.bottom)  // sigue a lo último que se dijo
+                // Con poco texto parte arriba; cuando ya no cabe, sigue a lo último que se dijo
+                .defaultScrollAnchor(.top, for: .alignment)
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .sizeChanges)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -290,6 +293,19 @@ struct GrabacionEnCurso: View {
         }
         .navigationTitle(modelo.nombreEnCurso)
         .navigationSubtitle(subtitulo)
+        .toolbar {
+            // Mantiene la barra de herramientas mientras se graba y muestra cómo va la transcripción
+            ToolbarItem(placement: .primaryAction) {
+                Label(estadoDeTranscripcion, systemImage: modelo.enVivo ? "waveform" : "waveform.slash")
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+            }
+        }
+    }
+
+    private var estadoDeTranscripcion: String {
+        modelo.enVivo ? (modelo.estadoEnVivo ?? "Transcripción en vivo") : "Sin transcripción en vivo"
     }
 
     private var subtitulo: String {
@@ -487,17 +503,17 @@ struct Ajustes: View {
         let configuracion = modelo.configuracion
         Form {
             Section {
-                carpeta(.audios, "Audios", "Las pistas .m4a y su JSON",
+                carpeta(.audios, "Audios", "Las pistas de cada grabación",
                         ruta: configuracion.carpetaDeAudios, propia: configuracion.carpetaAudios != nil)
                 if let aviso = modelo.avisoDeSincronizacion {
                     Label(aviso, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
-                carpeta(.transcripciones, "Transcripciones de reuniones", "Las notas .md de Transcriptor Pro",
+                carpeta(.transcripciones, "Transcripciones", "Reuniones, como notas .md",
                         ruta: configuracion.destinoNotas, propia: configuracion.carpetaTranscripciones != nil,
                         porDefecto: "Junto a cada audio")
-                carpeta(.notas, "Notas de voz", "El texto de cada nota, como .md",
+                carpeta(.notas, "Notas de voz", "El texto, como notas .md",
                         ruta: configuracion.destinoNotasDeVoz, propia: configuracion.carpetaNotas != nil,
                         porDefecto: "Junto a cada audio")
             } header: {
@@ -526,11 +542,12 @@ struct Ajustes: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .frame(maxWidth: 340, alignment: .trailing)
                 }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 560, height: 520)
+        .frame(width: 620, height: 600)
     }
 
     private func carpeta(_ cual: CarpetaConfigurable, _ titulo: String, _ detalle: String,
@@ -541,6 +558,8 @@ struct Ajustes: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .frame(maxWidth: 230, alignment: .trailing)
+                    .help(ruta?.path ?? porDefecto)
                 if propia {
                     Button("Restablecer", systemImage: "arrow.uturn.backward") {
                         modelo.cambiarCarpeta(cual, a: nil)
@@ -550,6 +569,7 @@ struct Ajustes: View {
                     .help("Volver a la carpeta por defecto")
                 }
                 Button("Elegir…") { modelo.elegirCarpeta(cual) }
+                    .fixedSize()
             }
         } label: {
             Text(titulo)

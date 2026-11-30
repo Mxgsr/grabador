@@ -257,7 +257,7 @@ final class Modelo: ObservableObject {
                 let registro = carpeta.appendingPathComponent("transcriptor.log")
                 let configuracion = configuracion
                 // Transcriptor Pro es un proceso aparte que bloquea mientras corre: fuera del hilo principal
-                try await Task.detached {
+                _ = try await Task.detached {
                     try await Transcripcion.ejecutar(en: carpeta, configuracion: configuracion, registro: registro)
                 }.value
                 aviso = "Transcripción de Transcriptor Pro lista."
